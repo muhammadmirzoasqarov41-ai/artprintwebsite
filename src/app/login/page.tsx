@@ -24,8 +24,8 @@ import { useAlert } from "@/contexts/AlertContext";
 import { Gauge, Loader2 } from "lucide-react"; // Changed Leaf to Gauge
 
 const loginSchema = z.object({
-  email: z.string().email({ message: "Invalid email address." }),
-  password: z.string().min(1, { message: "Password is required." }),
+  email: z.string().email({ message: "Email manzili notoʻgʻri." }),
+  password: z.string().min(1, { message: "Parolni kiriting." }),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
@@ -47,18 +47,16 @@ export default function LoginPage() {
     setIsLoading(true);
     try {
       await signInWithEmailAndPassword(auth, data.email, data.password);
-      success("Welcome back to SpendSense!", "Login Successful");
+      success("SpendSense’ga xush kelibsiz!", "Tizimga muvaffaqiyatli kirildi");
       router.push("/");
     } catch (err: any) {
-      let errorMessage = "An unexpected error occurred. Please try again.";
+      let errorMessage = "Kutilmagan xatolik yuz berdi. Qayta urinib ko‘ring.";
       if (err.code === "auth/user-not-found" || err.code === "auth/wrong-password" || err.code === "auth/invalid-credential") {
-        errorMessage = "Invalid email or password. Please check your credentials.";
+        errorMessage = "Email yoki parol noto‘g‘ri. Ma’lumotlaringizni tekshiring.";
       } else if (err.code === "auth/too-many-requests") {
-        errorMessage = "Too many login attempts. Please try again later.";
-      } else if (err.message) {
-        errorMessage = err.message;
+        errorMessage = "Kirish urinishlari soni oshib ketdi. Keyinroq urinib ko‘ring.";
       }
-      error(errorMessage, "Login Failed");
+      error(errorMessage, "Kirish amalga oshmadi");
     } finally {
       setIsLoading(false);
     }
@@ -72,13 +70,13 @@ export default function LoginPage() {
         </div>
         <Card className="card-gradient shadow-2xl rounded-xl border border-border/50">
           <CardHeader className="text-center space-y-2 pt-8">
-            <CardTitle className="text-3xl font-headline tracking-tight text-primary">Welcome Back!</CardTitle>
-            <CardDescription className="text-md">Log in to manage your finances with SpendSense.</CardDescription>
+            <CardTitle className="text-3xl font-headline tracking-tight text-primary">Xush kelibsiz!</CardTitle>
+            <CardDescription className="text-md">Moliyangizni SpendSense orqali boshqaring.</CardDescription>
           </CardHeader>
           <CardContent className="py-6 px-8">
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
               <div className="space-y-2">
-                <Label htmlFor="email">Email Address</Label>
+                <Label htmlFor="email">Elektron pochta manzili</Label>
                 <Input 
                   id="email" 
                   type="email" 
@@ -91,7 +89,7 @@ export default function LoginPage() {
               </div>
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="password">Password</Label>
+                  <Label htmlFor="password">Parol</Label>
                 </div>
                 <Input 
                   id="password" 
@@ -107,16 +105,16 @@ export default function LoginPage() {
                 {isLoading ? (
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                 ) : (
-                  "Log In"
+                  "Kirish"
                 )}
               </Button>
             </form>
           </CardContent>
           <CardFooter className="flex-col items-center gap-3 pb-8">
             <p className="text-sm text-muted-foreground">
-              Don&apos;t have an account?{" "}
+              Hisobingiz yoʻqmi?{" "}
               <Link href="/register" className="font-semibold text-primary hover:underline">
-                Create one here
+                Hisob yarating
               </Link>
             </p>
           </CardFooter>

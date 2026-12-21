@@ -19,6 +19,7 @@ import { useRouter } from "next/navigation";
 import { COMMON_CURRENCIES, DEFAULT_CURRENCY, type CurrencyCode } from "@/lib/currencyUtils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { allCategories, type ExpenseCategory, type UserBudget, type UserPreferences } from "@/types";
+import { categoryLabel } from "@/lib/localization";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -26,13 +27,13 @@ import { Progress } from "@/components/ui/progress";
 
 const budgetEntrySchema = z.object({
   category: z.custom<ExpenseCategory>(),
-  amount: z.coerce.number().nonnegative({ message: "Budget amount must be non-negative."}).optional(),
+  amount: z.coerce.number().nonnegative({ message: "Byudjet miqdori manfiy boʻlishi mumkin emas."}).optional(),
 });
 
 const profileSchema = z.object({
-  displayName: z.string().min(2, { message: "Display name must be at least 2 characters." }).max(50, { message: "Display name cannot exceed 50 characters." }),
+  displayName: z.string().min(2, { message: "Ism kamida 2 ta belgidan iborat boʻlishi kerak." }).max(50, { message: "Ism 50 ta belgidan oshmasligi kerak." }),
   currency: z.custom<CurrencyCode>(val => COMMON_CURRENCIES.some(c => c.code === val), {
-    message: "Invalid currency selected.",
+    message: "Notoʻgʻri valyuta tanlandi.",
   }).optional(),
   budgets: z.array(budgetEntrySchema).optional(),
 });
@@ -118,9 +119,9 @@ export default function ProfilePage() {
          }
       }
 
-      success("Your display name, currency, and budgets have been updated.", "Profile Settings Updated");
+      success("Ismingiz, valyutangiz va byudjetlaringiz yangilandi.", "Profil sozlamalari yangilandi");
     } catch (err: any) {
-      error(err.message || "Could not update profile settings.", "Settings Update Failed");
+      error("Profil sozlamalarini yangilab boʻlmadi. Qayta urinib koʻring.", "Sozlamalarni yangilashda xatolik");
       console.error("Error updating profile settings:", err);
     } finally {
       setIsSubmitting(false);
@@ -139,7 +140,7 @@ export default function ProfilePage() {
     }
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      warning(`Profile picture file cannot exceed ${MAX_FILE_SIZE_MB}MB.`, "File Too Large");
+      warning(`Profil rasmi ${MAX_FILE_SIZE_MB} MB dan katta boʻlishi mumkin emas.`, "Fayl hajmi katta");
       if (currentTarget) (currentTarget as HTMLInputElement).value = "";
       return;
     }
@@ -162,7 +163,7 @@ export default function ProfilePage() {
 
       // Check if Base64 string exceeds Firestore's limit
       if (base64DataUri.length > FIRESTORE_STRING_FIELD_MAX_BYTES) {
-        warning("The selected image, after encoding, is too large to store. Please choose a smaller file (approx. 0.7MB or less).", "Image Data Too Large For Storage");
+        warning("Tanlangan rasm saqlash uchun juda katta. Hajmi taxminan 0,7 MB yoki undan kichikroq rasm tanlang.", "Rasm hajmi juda katta");
         setIsUploadingImage(false);
         setUploadProgress(0);
         if (currentTarget) (currentTarget as HTMLInputElement).value = "";
@@ -195,11 +196,11 @@ export default function ProfilePage() {
         }
         
         setLocalPhotoPreview(base64DataUri); // Confirm local preview
-        success("Your new profile picture is set.", "Profile Picture Updated");
+        success("Yangi profil rasmingiz oʻrnatildi.", "Profil rasmi yangilandi");
         setUploadProgress(100);
       } catch (err: any) {
         setLocalPhotoPreview(userPreferences?.profileImageBase64 || user.photoURL || null); // Revert preview on error
-        error(err.message || "Could not save new profile picture to Firestore.", "Image Update Failed");
+        error("Yangi profil rasmini saqlab boʻlmadi. Qayta urinib koʻring.", "Rasmni yangilashda xatolik");
         console.error("Error updating profile with new image:", err);
         setUploadProgress(0);
       } finally {
@@ -210,7 +211,7 @@ export default function ProfilePage() {
     reader.onerror = () => {
       setIsUploadingImage(false);
       setUploadProgress(0);
-      error("Could not read the selected file.", "File Read Error");
+      error("Tanlangan faylni oʻqib boʻlmadi.", "Faylni oʻqishda xatolik");
       if (currentTarget) (currentTarget as HTMLInputElement).value = "";
     };
     reader.readAsDataURL(file);
@@ -248,7 +249,7 @@ export default function ProfilePage() {
             disabled={isSubmitting || isUploadingImage}
           >
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back
+            Orqaga
           </Button>
         </div>
         <Card className="card-gradient shadow-xl border border-border/50">
@@ -283,17 +284,17 @@ export default function ProfilePage() {
             {isUploadingImage && <Progress value={uploadProgress} className="w-3/4 mx-auto h-2 my-2" />}
             <CardTitle className="text-3xl font-headline flex items-center mt-4">
               <UserCircle className="mr-3 h-8 w-8 text-primary" />
-              Edit Profile
+              Profilni tahrirlash
             </CardTitle>
-            <CardDescription>Update your display name, profile picture (max {MAX_FILE_SIZE_MB}MB file, smaller for storage), currency, and monthly budgets.</CardDescription>
+            <CardDescription>Ismingiz, profil rasmingiz (fayl hajmi {MAX_FILE_SIZE_MB} MB gacha), valyuta va oylik byudjetlaringizni yangilang.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-8">
             <Form {...form}>
               <form onSubmit={handleSubmit(handleProfileUpdate)} className="space-y-6">
                 <div className="space-y-2">
-                  <FormLabel htmlFor="email">Email</FormLabel>
+                  <FormLabel htmlFor="email">Elektron pochta</FormLabel>
                   <Input id="email" type="email" value={user.email || ""} readOnly disabled className="bg-muted/50"/>
-                  <p className="text-xs text-muted-foreground">Email address cannot be changed.</p>
+                  <p className="text-xs text-muted-foreground">Email manzilini oʻzgartirib boʻlmaydi.</p>
                 </div>
                 
                 <FormField
@@ -301,9 +302,9 @@ export default function ProfilePage() {
                   name="displayName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Display Name</FormLabel>
+                      <FormLabel>Koʻrsatiladigan ism</FormLabel>
                       <FormControl>
-                        <Input {...field} placeholder="Your Name" />
+                        <Input {...field} placeholder="Ismingiz" />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -315,11 +316,11 @@ export default function ProfilePage() {
                   name="currency"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Preferred Currency</FormLabel>
+                      <FormLabel>Asosiy valyuta</FormLabel>
                       <Select onValueChange={field.onChange} value={field.value || userPreferences?.currency || DEFAULT_CURRENCY}>
                         <FormControl>
                           <SelectTrigger id="currency">
-                            <SelectValue placeholder="Select currency" />
+                            <SelectValue placeholder="Valyutani tanlang" />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
@@ -340,9 +341,9 @@ export default function ProfilePage() {
                 <div className="space-y-4">
                   <h3 className="text-xl font-headline flex items-center">
                     <DollarSign className="mr-2 h-5 w-5 text-primary" />
-                    Monthly Budgets (Expenses)
+                    Oylik byudjetlar (xarajatlar)
                   </h3>
-                  <CardDescription>Set your target spending for each expense category. Leave blank or 0 if no budget.</CardDescription>
+                  <CardDescription>Har bir xarajat toifasi uchun maqsadli miqdorni belgilang. Byudjet belgilanmasa, maydonni boʻsh qoldiring yoki 0 kiriting.</CardDescription>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
                     {allCategories.expense.map((categoryName, index) => (
                        <FormField
@@ -351,11 +352,11 @@ export default function ProfilePage() {
                           name={`budgets.${index}.amount`}
                           render={({ field: { onChange, value, ...restField } }) => (
                             <FormItem>
-                              <FormLabel>{watch(`budgets.${index}.category`)} ({currentCurrency})</FormLabel>
+                              <FormLabel>{categoryLabel(watch(`budgets.${index}.category`))} ({currentCurrency})</FormLabel>
                               <FormControl>
                                 <Input
                                   type="number"
-                                  placeholder="0.00"
+                                  placeholder="0,00"
                                   step="0.01"
                                   {...restField}
                                   value={value === undefined ? '' : String(value)}
@@ -376,7 +377,7 @@ export default function ProfilePage() {
                 <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 mt-8" disabled={isSubmitting || isUploadingImage}>
                   {(isSubmitting) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   <Save className="mr-2 h-4 w-4" />
-                  Save Profile Settings
+                  Profil sozlamalarini saqlash
                 </Button>
               </form>
             </Form>
@@ -389,8 +390,3 @@ export default function ProfilePage() {
     </div>
   );
 }
-    
-
-      
-
-    

@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { TrendingUp, TrendingDown, ListChecks, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { categoryLabel, formatUzbekDate } from "@/lib/localization";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -59,7 +60,7 @@ export function RecentTransactions({
     .slice(0, count);
 
   const displayCurrency = (amount: number) => {
-    if (authLoading && !userPreferences) return "Loading...";
+    if (authLoading && !userPreferences) return "Yuklanmoqda...";
     return formatCurrency(amount, currency);
   };
 
@@ -82,12 +83,12 @@ export function RecentTransactions({
         <CardHeader>
           <CardTitle className="font-headline text-2xl flex items-center">
             <ListChecks className="mr-2 h-6 w-6 text-primary" />
-            Recent Transactions
+            Soʻnggi tranzaksiyalar
           </CardTitle>
-          <CardDescription>Your latest financial activities.</CardDescription>
+          <CardDescription>Moliyaviy faoliyatingizning soʻnggi yozuvlari.</CardDescription>
         </CardHeader>
         <CardContent>
-          <p className="text-muted-foreground text-center py-4">No transactions recorded yet.</p>
+          <p className="text-muted-foreground text-center py-4">Hozircha tranzaksiyalar qayd etilmagan.</p>
         </CardContent>
       </Card>
     );
@@ -98,14 +99,14 @@ export function RecentTransactions({
       <CardHeader>
         <CardTitle className="font-headline text-2xl flex items-center">
            <ListChecks className="mr-2 h-6 w-6 text-primary" />
-           Recent Transactions
+           Soʻnggi tranzaksiyalar
         </CardTitle>
-        <CardDescription>Your latest {Math.min(count, transactions.length)} financial activities.</CardDescription>
+        <CardDescription>Soʻnggi {Math.min(count, transactions.length)} ta moliyaviy amalingiz.</CardDescription>
       </CardHeader>
       <CardContent>
         <ScrollArea className="h-[300px] pr-4">
           {recentTransactions.length === 0 && !authLoading && (
-             <p className="text-muted-foreground text-center py-4">No transactions recorded yet for this period.</p>
+             <p className="text-muted-foreground text-center py-4">Bu davr uchun hali tranzaksiyalar qayd etilmagan.</p>
           )}
           <ul className="space-y-3">
             {recentTransactions.map((transaction) => (
@@ -115,8 +116,8 @@ export function RecentTransactions({
                     <CategoryIcon name={transaction.category as IconName} className={cn("h-5 w-5", transaction.type === 'income' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400')} />
                   </div>
                   <div className="flex-grow min-w-0">
-                    <p className="font-medium truncate">{transaction.category}</p>
-                    <p className="text-xs text-muted-foreground">{format(new Date(transaction.date), "MMM dd, yyyy")}</p>
+                    <p className="font-medium truncate">{categoryLabel(transaction.category)}</p>
+                    <p className="text-xs text-muted-foreground">{formatUzbekDate(transaction.date)}</p>
                     {transaction.notes && <p className="text-xs text-muted-foreground italic truncate max-w-xs sm:max-w-sm md:max-w-md">{transaction.notes}</p>}
                   </div>
                 </div>
@@ -137,18 +138,18 @@ export function RecentTransactions({
                     </AlertDialogTrigger>
                     <AlertDialogContent>
                       <AlertDialogHeader>
-                        <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+                        <AlertDialogTitle>Ishonchingiz komilmi?</AlertDialogTitle>
                         <AlertDialogDescription>
-                          This action cannot be undone. This will permanently delete this transaction.
+                          Bu amalni bekor qilib boʻlmaydi. Tranzaksiya butunlay oʻchiriladi.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogCancel>Bekor qilish</AlertDialogCancel>
                         <AlertDialogAction
                           onClick={() => onDeleteTransaction(transaction.id)}
                           className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                         >
-                          Delete
+                          Oʻchirish
                         </AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>
@@ -167,9 +168,9 @@ export function RecentTransactions({
         }}>
           <DialogContent className="sm:max-w-[425px]">
             <DialogHeader>
-              <DialogTitle className="font-headline text-lg">Edit Transaction</DialogTitle>
+              <DialogTitle className="font-headline text-lg">Tranzaksiyani tahrirlash</DialogTitle>
               <DialogDescription>
-                Update the details of your transaction.
+                Tranzaksiya maʼlumotlarini yangilang.
               </DialogDescription>
             </DialogHeader>
             <TransactionForm

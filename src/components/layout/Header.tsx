@@ -72,12 +72,12 @@ export function Header() {
                   <DropdownMenuItem asChild>
                     <Link href="/profile">
                       <UserCircle className="mr-2 h-4 w-4" />
-                      <span>Profile</span>
+                      <span>Profil</span>
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={logout}>
                     <LogOut className="mr-2 h-4 w-4" />
-                    <span>Log out</span>
+                    <span>Chiqish</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

@@ -26,6 +26,7 @@ import type { Transaction } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
 import { format, subMonths, startOfMonth, endOfMonth, isWithinInterval, parseISO } from "date-fns";
+import { categoryLabel, formatUzbekMonth } from "@/lib/localization";
 
 interface SpendingTrendsProps {
   transactions: Transaction[];
@@ -106,7 +107,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
     const data = months.map(month => {
       const monthStart = startOfMonth(month);
       const monthEnd = endOfMonth(month);
-      const monthLabel = format(month, 'MMM yyyy');
+      const monthLabel = formatUzbekMonth(month, 'MMM yyyy');
       
       // Initialize data point with month label
       const dataPoint: Record<string, any> = { month: monthLabel };
@@ -159,7 +160,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
           <div className="space-y-1 mt-2">
             {payload.map((entry: any, index: number) => (
               <p key={`item-${index}`} className="text-sm" style={{ color: entry.color }}>
-                {entry.name === 'total' ? 'Total: ' : `${entry.name}: `}
+                {entry.name === 'total' ? 'Jami: ' : `${categoryLabel(entry.name)}: `}
                 {formatCurrency(entry.value, currency)}
               </p>
             ))}
@@ -177,19 +178,19 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
           <div>
             <CardTitle className="font-headline text-2xl flex items-center">
               <TrendingUp className="mr-2 h-6 w-6 text-primary" />
-              Spending Trends
+              Xarajatlar dinamikasi
             </CardTitle>
-            <CardDescription>Track your spending patterns over time</CardDescription>
+            <CardDescription>Vaqt davomida xarajatlaringiz qanday oʻzgarishini kuzating</CardDescription>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <Select value={timeRange} onValueChange={(value: TimeRange) => setTimeRange(value)}>
               <SelectTrigger className="w-[140px]">
-                <SelectValue placeholder="Time Range" />
+                <SelectValue placeholder="Davrni tanlang" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="3months">Last 3 Months</SelectItem>
-                <SelectItem value="6months">Last 6 Months</SelectItem>
-                <SelectItem value="1year">Last Year</SelectItem>
+                <SelectItem value="3months">Soʻnggi 3 oy</SelectItem>
+                <SelectItem value="6months">Soʻnggi 6 oy</SelectItem>
+                <SelectItem value="1year">Soʻnggi yil</SelectItem>
               </SelectContent>
             </Select>
             <Button 
@@ -197,7 +198,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
               size="sm"
               onClick={() => setShowAllCategories(!showAllCategories)}
             >
-              {showAllCategories ? "Show Selected" : "Show All"}
+              {showAllCategories ? "Tanlanganlarni koʻrsatish" : "Barchasini koʻrsatish"}
               {showAllCategories ? <ChevronUp className="ml-2 h-4 w-4" /> : <ChevronDown className="ml-2 h-4 w-4" />}
             </Button>
           </div>
@@ -208,7 +209,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
           <div className="mb-4 flex flex-wrap gap-2">
             {categories.map((category, index) => (
               <Button
-                key={category}
+                key={categoryLabel(category)}
                 variant={selectedCategories.includes(category) ? "default" : "outline"}
                 size="sm"
                 onClick={() => toggleCategory(category)}
@@ -219,7 +220,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
                   color: selectedCategories.includes(category) ? 'white' : undefined
                 }}
               >
-                {category}
+                {categoryLabel(category)}
               </Button>
             ))}
           </div>
@@ -242,10 +243,10 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
               {/* Display selected categories or all categories */}
               {(showAllCategories ? categories : selectedCategories).map((category, index) => (
                 <Line
-                  key={category}
+                  key={categoryLabel(category)}
                   type="monotone"
                   dataKey={category}
-                  name={category}
+                  name={categoryLabel(category)}
                   stroke={COLORS[index % COLORS.length]}
                   activeDot={{ r: 8 }}
                   strokeWidth={2}
@@ -256,7 +257,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
               <Line
                 type="monotone"
                 dataKey="total"
-                name="total"
+                name="Jami"
                 stroke="#8884d8"
                 strokeDasharray="5 5"
                 strokeWidth={2}
@@ -268,7 +269,7 @@ export function SpendingTrends({ transactions }: SpendingTrendsProps) {
                 stroke="#ff7300"
                 strokeDasharray="3 3"
                 label={{ 
-                  value: 'Avg', 
+                  value: 'Oʻrtacha',
                   position: 'right',
                   fill: '#ff7300',
                   fontSize: 12

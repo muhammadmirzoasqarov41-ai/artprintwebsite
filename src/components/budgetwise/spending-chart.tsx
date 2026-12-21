@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import type { Transaction, UserBudget } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { categoryLabel } from "@/lib/localization";
 
 const COLORS = [
   'hsl(var(--chart-1))', 
@@ -47,7 +48,7 @@ export function SpendingChart({ transactions }: SpendingChartProps) {
 
     const formattedData = Object.entries(aggregatedExpenses)
       .map(([name, value]) => ({ 
-        name, 
+        name: categoryLabel(name),
         value,
         budget: budgets[name] // Add budget information
       }))
@@ -66,12 +67,12 @@ export function SpendingChart({ transactions }: SpendingChartProps) {
       return (
         <div className="p-2 bg-background border border-border rounded-md shadow-lg text-sm">
           <p className="font-semibold">{`${data.name}`}</p>
-          <p className="text-foreground">{`Spent: ${formatCurrency(spent, currency)}`}</p>
+          <p className="text-foreground">{`Sarflandi: ${formatCurrency(spent, currency)}`}</p>
           {data.budget !== undefined && (
-            <p className="text-muted-foreground">{`Budget: ${formatCurrency(data.budget, currency)}`}</p>
+            <p className="text-muted-foreground">{`Byudjet: ${formatCurrency(data.budget, currency)}`}</p>
           )}
           {data.budget !== undefined && spent > data.budget && (
-             <p className="text-destructive font-medium">Over budget!</p>
+             <p className="text-destructive font-medium">Byudjetdan oshdi!</p>
           )}
         </div>
       );
@@ -84,11 +85,11 @@ export function SpendingChart({ transactions }: SpendingChartProps) {
     return (
       <Card className="shadow-lg">
         <CardHeader>
-          <CardTitle className="font-headline text-2xl">Spending by Category</CardTitle>
-          <CardDescription>Current month's spending habits.</CardDescription>
+          <CardTitle className="font-headline text-2xl">Toifalar boʻyicha xarajatlar</CardTitle>
+          <CardDescription>Joriy oy uchun xarajatlar.</CardDescription>
         </CardHeader>
         <CardContent className="h-[350px] flex items-center justify-center">
-          <p className="text-muted-foreground">No spending data available for this month.</p>
+          <p className="text-muted-foreground">Bu oy uchun xarajatlar topilmadi.</p>
         </CardContent>
       </Card>
     );
@@ -97,8 +98,8 @@ export function SpendingChart({ transactions }: SpendingChartProps) {
   return (
     <Card className="shadow-lg">
       <CardHeader>
-        <CardTitle className="font-headline text-2xl">Spending by Category</CardTitle>
-        <CardDescription>Current month's spending habits.</CardDescription>
+        <CardTitle className="font-headline text-2xl">Toifalar boʻyicha xarajatlar</CardTitle>
+        <CardDescription>Joriy oy uchun xarajatlar.</CardDescription>
       </CardHeader>
       <CardContent className="h-[350px] w-full">
         <ResponsiveContainer width="100%" height="100%">

@@ -62,14 +62,14 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
       );
 
       toast({
-        title: "Export Successful",
-        description: `Your dashboard has been exported as ${exportFormat.toUpperCase()}.`,
+        title: "Eksport muvaffaqiyatli yakunlandi",
+        description: `Boshqaruv paneli ${exportFormat.toUpperCase()} formatida eksport qilindi.`,
         variant: "default",
       });
     } catch (error) {
       toast({
-        title: "Export Failed",
-        description: "There was an error exporting your dashboard. Please try again.",
+        title: "Eksportda xatolik",
+        description: "Boshqaruv panelini eksport qilib boʻlmadi. Qayta urinib koʻring.",
         variant: "destructive",
       });
       console.error("Export error:", error);
@@ -85,17 +85,17 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
         <div className="flex items-center justify-between">
           <div className="flex items-center">
             <Share2 className="h-6 w-6 text-primary ml-9 mr-2" />
-            <CardTitle>Export Dashboard</CardTitle>
+            <CardTitle>Boshqaruv panelini eksport qilish</CardTitle>
           </div>
         </div>
         <CardDescription className="pt-2">
-          Export your financial dashboard to keep a record.
+          Moliyaviy boshqaruv panelingizni saqlab qoʻyish uchun eksport qiling.
         </CardDescription>
       </CardHeader>
       <CardContent className="p-2 mt-2">
         <div className="space-y-4">
           <div>
-            <Label className="text-base font-medium">Export Format</Label>
+            <Label className="text-base font-medium">Eksport formati</Label>
             <div className="grid grid-cols-3 gap-4 mt-2">
               <Button 
                 variant="default"
@@ -109,7 +109,7 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
           </div>
           
           <div className="space-y-2">
-            <Label className="text-base font-medium">Include in Export</Label>
+            <Label className="text-base font-medium">Eksportga kiritish</Label>
             <div className="space-y-2 mt-2">
               <div className="flex items-center space-x-2">
                 <Checkbox 
@@ -117,7 +117,7 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
                   checked={includeCharts} 
                   onCheckedChange={(checked) => setIncludeCharts(checked as boolean)} 
                 />
-                <Label htmlFor="charts">Charts and Visualizations</Label>
+                <Label htmlFor="charts">Diagrammalar va grafiklar</Label>
               </div>
               <div className="flex items-center space-x-2">
                 <Checkbox 
@@ -125,7 +125,7 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
                   checked={includeTransactions} 
                   onCheckedChange={(checked) => setIncludeTransactions(checked as boolean)} 
                 />
-                <Label htmlFor="transactions">Transaction History</Label>
+                <Label htmlFor="transactions">Tranzaksiyalar tarixi</Label>
               </div>
               <div className="flex items-center space-x-2">
                 <Checkbox 
@@ -133,7 +133,7 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
                   checked={includeSummary} 
                   onCheckedChange={(checked) => setIncludeSummary(checked as boolean)} 
                 />
-                <Label htmlFor="summary">Financial Summary</Label>
+                <Label htmlFor="summary">Moliyaviy xulosa</Label>
               </div>
             </div>
           </div>
@@ -146,12 +146,12 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
             {isExporting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Exporting...
+                Eksport qilinmoqda...
               </>
             ) : (
               <>
                 <Download className="mr-2 h-4 w-4" />
-                Export Dashboard
+                Boshqaruv panelini eksport qilish
               </>
             )}
           </Button>

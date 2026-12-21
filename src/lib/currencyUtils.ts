@@ -1,23 +1,24 @@
 
-export const DEFAULT_CURRENCY = 'USD';
+export const DEFAULT_CURRENCY = 'UZS';
 
 export const COMMON_CURRENCIES = [
-  { code: 'USD', name: 'United States Dollar' },
-  { code: 'EUR', name: 'Euro' },
-  { code: 'JPY', name: 'Japanese Yen' },
-  { code: 'GBP', name: 'British Pound Sterling' },
-  { code: 'AUD', name: 'Australian Dollar' },
-  { code: 'CAD', name: 'Canadian Dollar' },
-  { code: 'CHF', name: 'Swiss Franc' },
-  { code: 'CNY', name: 'Chinese Yuan Renminbi' },
-  { code: 'INR', name: 'Indian Rupee' },
-  { code: 'IDR', name: 'Indonesian Rupiah' },
-  { code: 'BRL', name: 'Brazilian Real' },
-  { code: 'RUB', name: 'Russian Ruble' },
-  { code: 'KRW', name: 'South Korean Won' },
-  { code: 'SGD', name: 'Singapore Dollar' },
-  { code: 'NZD', name: 'New Zealand Dollar' },
-  { code: 'MXN', name: 'Mexican Peso' },
+  { code: 'UZS', name: 'Oʻzbekiston soʻmi' },
+  { code: 'USD', name: 'AQSh dollari' },
+  { code: 'EUR', name: 'Yevro' },
+  { code: 'JPY', name: 'Yaponiya iyenasi' },
+  { code: 'GBP', name: 'Britaniya funt sterlingi' },
+  { code: 'AUD', name: 'Avstraliya dollari' },
+  { code: 'CAD', name: 'Kanada dollari' },
+  { code: 'CHF', name: 'Shveytsariya franki' },
+  { code: 'CNY', name: 'Xitoy yuani' },
+  { code: 'INR', name: 'Hindiston rupiyasi' },
+  { code: 'IDR', name: 'Indoneziya rupiyasi' },
+  { code: 'BRL', name: 'Braziliya reali' },
+  { code: 'RUB', name: 'Rossiya rubli' },
+  { code: 'KRW', name: 'Janubiy Koreya voni' },
+  { code: 'SGD', name: 'Singapur dollari' },
+  { code: 'NZD', name: 'Yangi Zelandiya dollari' },
+  { code: 'MXN', name: 'Meksika pesosi' },
 ] as const;
 
 export type CurrencyCode = typeof COMMON_CURRENCIES[number]['code'];
@@ -25,7 +26,7 @@ export type CurrencyCode = typeof COMMON_CURRENCIES[number]['code'];
 export function formatCurrency(
   amount: number,
   currencyCode: string = DEFAULT_CURRENCY,
-  locale: string = 'en-US', // This could also be made dynamic in a more advanced i18n setup
+  locale: string = 'uz-UZ',
   compact: boolean = false
 ): string {
   try {
@@ -35,8 +36,8 @@ export function formatCurrency(
     const options: Intl.NumberFormatOptions = {
       style: 'currency',
       currency: currencyCode,
-      minimumFractionDigits: currencyCode === 'IDR' ? 0 : 2, // Show 0 for IDR, 2 for others
-      maximumFractionDigits: currencyCode === 'IDR' ? 0 : 2,
+      minimumFractionDigits: currencyCode === 'IDR' || currencyCode === 'UZS' ? 0 : 2,
+      maximumFractionDigits: currencyCode === 'IDR' || currencyCode === 'UZS' ? 0 : 2,
     };
     
     if (compact) {

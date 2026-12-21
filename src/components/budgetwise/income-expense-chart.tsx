@@ -17,6 +17,7 @@ import type { Transaction } from "@/types";
 import { format, getDaysInMonth, getDate, startOfMonth } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { formatUzbekMonth } from "@/lib/localization";
 
 interface IncomeExpenseChartProps {
   transactions: Transaction[];
@@ -79,10 +80,7 @@ export function IncomeExpenseChart({ transactions }: IncomeExpenseChartProps) {
 
   const tooltipFormatter = (value: number, name: string) => {
     if (authLoading && !userPreferences) return [value.toString(), name];
-    return [
-      formatCurrency(value, currency),
-      name.charAt(0).toUpperCase() + name.slice(1)
-    ];
+    return [formatCurrency(value, currency), name];
   };
   
 
@@ -90,11 +88,11 @@ export function IncomeExpenseChart({ transactions }: IncomeExpenseChartProps) {
     return (
       <Card className="shadow-lg">
         <CardHeader>
-          <CardTitle className="font-headline text-2xl">Daily Income vs. Expenses</CardTitle>
-          <CardDescription>Comparison for {format(new Date(), "MMMM yyyy")}</CardDescription>
+          <CardTitle className="font-headline text-2xl">Kunlik kirim va chiqimlar</CardTitle>
+          <CardDescription>Joriy oy: {formatUzbekMonth(new Date())}</CardDescription>
         </CardHeader>
         <CardContent className="h-[350px] flex items-center justify-center">
-          <p className="text-muted-foreground">No income or expense data for this month.</p>
+          <p className="text-muted-foreground">Bu oy uchun kirim yoki chiqim maʼlumotlari yoʻq.</p>
         </CardContent>
       </Card>
     );
@@ -103,8 +101,8 @@ export function IncomeExpenseChart({ transactions }: IncomeExpenseChartProps) {
   return (
     <Card className="shadow-lg">
       <CardHeader>
-        <CardTitle className="font-headline text-2xl">Daily Income vs. Expenses</CardTitle>
-        <CardDescription>Comparison for {format(new Date(), "MMMM yyyy")}</CardDescription>
+        <CardTitle className="font-headline text-2xl">Kunlik kirim va chiqimlar</CardTitle>
+        <CardDescription>Joriy oy: {formatUzbekMonth(new Date())}</CardDescription>
       </CardHeader>
       <CardContent className="h-[350px] w-full">
         <ResponsiveContainer width="100%" height="100%">
@@ -112,7 +110,7 @@ export function IncomeExpenseChart({ transactions }: IncomeExpenseChartProps) {
             <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))"/>
             <XAxis 
               dataKey="name" 
-              tickFormatter={(value) => `Day ${value}`} 
+              tickFormatter={(value) => `${value}-kun`}
               stroke="hsl(var(--muted-foreground))"
               fontSize={12}
             />
@@ -123,7 +121,7 @@ export function IncomeExpenseChart({ transactions }: IncomeExpenseChartProps) {
             />
             <Tooltip
               formatter={tooltipFormatter}
-              labelFormatter={(label) => `Day ${label}`}
+              labelFormatter={(label) => `${label}-kun`}
               contentStyle={{ 
                 backgroundColor: 'hsl(var(--background))', 
                 borderRadius: 'var(--radius)', 
@@ -132,8 +130,8 @@ export function IncomeExpenseChart({ transactions }: IncomeExpenseChartProps) {
               cursor={{ fill: 'hsl(var(--muted)/0.3)' }}
             />
             <Legend wrapperStyle={{fontSize: "14px"}} />
-            <Bar dataKey="income" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="expenses" fill="hsl(var(--destructive))" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="income" name="Kirim" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="expenses" name="Chiqim" fill="hsl(var(--destructive))" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </CardContent>

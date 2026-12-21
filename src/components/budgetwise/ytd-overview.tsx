@@ -47,7 +47,7 @@ export function YtdOverview({ transactions }: YtdOverviewProps) {
   const { totalIncome, totalExpenses, netBalance } = ytdData;
 
   const displayCurrency = (amount: number) => {
-    if (authLoading && !userPreferences) return "Loading...";
+    if (authLoading && !userPreferences) return "Yuklanmoqda...";
     return formatCurrency(amount, currency);
   };
 
@@ -58,13 +58,13 @@ export function YtdOverview({ transactions }: YtdOverviewProps) {
           <CalendarDays className="mr-2 h-6 w-6 text-primary" />
           Year-to-Date Overview ({currentYear})
         </CardTitle>
-        <CardDescription>Your financial summary for the current year.</CardDescription>
+        <CardDescription>Joriy yil uchun moliyaviy xulosangiz.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card className="bg-green-100 dark:bg-green-900/30 border-green-500">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-green-700 dark:text-green-300">YTD Income</CardTitle>
+              <CardTitle className="text-sm font-medium text-green-700 dark:text-green-300">Yil boshidan buyon kirim</CardTitle>
               <TrendingUp className="h-5 w-5 text-green-600 dark:text-green-400" />
             </CardHeader>
             <CardContent>
@@ -73,7 +73,7 @@ export function YtdOverview({ transactions }: YtdOverviewProps) {
           </Card>
           <Card className="bg-red-100 dark:bg-red-900/30 border-red-500">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-red-700 dark:text-red-300">YTD Expenses</CardTitle>
+              <CardTitle className="text-sm font-medium text-red-700 dark:text-red-300">Yil boshidan buyon chiqim</CardTitle>
               <TrendingDown className="h-5 w-5 text-red-600 dark:text-red-400" />
             </CardHeader>
             <CardContent>
@@ -82,7 +82,7 @@ export function YtdOverview({ transactions }: YtdOverviewProps) {
           </Card>
           <Card className={netBalance >= 0 ? "bg-blue-100 dark:bg-blue-900/30 border-blue-500" : "bg-orange-100 dark:bg-orange-900/30 border-orange-500"}>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-blue-700 dark:text-blue-300">YTD Net Balance</CardTitle>
+              <CardTitle className="text-sm font-medium text-blue-700 dark:text-blue-300">Yil boshidan buyon sof foyda</CardTitle>
               <Wallet className="h-5 w-5 text-blue-600 dark:text-blue-400" />
             </CardHeader>
             <CardContent>

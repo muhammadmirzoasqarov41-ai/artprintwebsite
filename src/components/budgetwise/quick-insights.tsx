@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Transaction } from "@/types";
 import { formatCurrency } from "@/lib/currencyUtils";
+import { categoryLabel } from "@/lib/localization";
 
 interface QuickInsightsProps {
   transactions: Transaction[];
@@ -80,20 +81,20 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
         <div className="flex items-center justify-between">
           <div className="flex items-center">
             <Sparkles className="h-6 w-6 text-primary mr-2" />
-            <CardTitle>Financial Insights</CardTitle>
+            <CardTitle>Moliyaviy tahlil</CardTitle>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+          <Button variant="ghost" size="sm" onClick={onClose}>Yopish</Button>
         </div>
         <CardDescription>
-          Quick analysis of your recent financial activity
+          Soʻnggi moliyaviy faoliyatingiz tahlili
         </CardDescription>
       </CardHeader>
       <CardContent className="p-6">
         <Tabs defaultValue="summary" className="w-full">
           <TabsList className="grid grid-cols-3 mb-6">
-            <TabsTrigger value="summary">Summary</TabsTrigger>
-            <TabsTrigger value="trends">Trends</TabsTrigger>
-            <TabsTrigger value="tips">Tips</TabsTrigger>
+            <TabsTrigger value="summary">Xulosa</TabsTrigger>
+            <TabsTrigger value="trends">Tendensiyalar</TabsTrigger>
+            <TabsTrigger value="tips">Maslahatlar</TabsTrigger>
           </TabsList>
           
           <TabsContent value="summary" className="space-y-4">
@@ -101,7 +102,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
               <div className="bg-gradient-to-br from-emerald-500/10 to-emerald-500/5 p-4 rounded-lg">
                 <div className="flex items-center mb-2">
                   <DollarSign className="h-5 w-5 text-emerald-500 mr-2" />
-                  <h3 className="font-semibold">Income (30 days)</h3>
+                  <h3 className="font-semibold">Kirim (30 kun)</h3>
                 </div>
                 <p className="text-2xl font-bold">{formatCurrency(insights.income, currency)}</p>
               </div>
@@ -109,7 +110,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
               <div className="bg-gradient-to-br from-rose-500/10 to-rose-500/5 p-4 rounded-lg">
                 <div className="flex items-center mb-2">
                   <ArrowUpDown className="h-5 w-5 text-rose-500 mr-2" />
-                  <h3 className="font-semibold">Expenses (30 days)</h3>
+                  <h3 className="font-semibold">Chiqim (30 kun)</h3>
                 </div>
                 <p className="text-2xl font-bold">{formatCurrency(insights.expenses, currency)}</p>
               </div>
@@ -118,15 +119,15 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
             <div className="bg-gradient-to-br from-primary/10 to-primary/5 p-4 rounded-lg">
               <div className="flex items-center mb-2">
                 <TrendingUp className="h-5 w-5 text-primary mr-2" />
-                <h3 className="font-semibold">Savings Rate</h3>
+                <h3 className="font-semibold">Jamgʻarma darajasi</h3>
               </div>
               <p className="text-2xl font-bold">{insights.savingsRate.toFixed(1)}%</p>
               <p className="text-sm text-muted-foreground mt-1">
                 {insights.savingsRate >= 20 
-                  ? "Great job! You're saving a healthy portion of your income."
+                  ? "Ajoyib! Daromadingizning yaxshi qismini jamgʻaryapsiz."
                   : insights.savingsRate > 0 
-                    ? "You're saving, but there might be room for improvement."
-                    : "You're spending more than you earn. Consider reviewing your budget."}
+                    ? "Jamgʻarish bor, ammo uni yanada oshirish mumkin."
+                    : "Daromadingizdan koʻproq sarflayapsiz. Byudjetingizni qayta koʻrib chiqing."}
               </p>
             </div>
           </TabsContent>
@@ -135,9 +136,9 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
             <div className="bg-gradient-to-br from-secondary/10 to-secondary/5 p-4 rounded-lg">
               <div className="flex items-center mb-2">
                 <BarChart3 className="h-5 w-5 text-secondary mr-2" />
-                <h3 className="font-semibold">Top Spending Category</h3>
+                <h3 className="font-semibold">Eng katta xarajat toifasi</h3>
               </div>
-              <p className="text-2xl font-bold">{insights.topCategory.name}</p>
+              <p className="text-2xl font-bold">{insights.topCategory.name === "None" ? "Yoʻq" : categoryLabel(insights.topCategory.name)}</p>
               <p className="text-base text-muted-foreground">
                 {formatCurrency(insights.topCategory.amount, currency)}
               </p>
@@ -146,18 +147,18 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
             <div className="bg-gradient-to-br from-primary/10 to-primary/5 p-4 rounded-lg">
               <div className="flex items-center mb-2">
                 <TrendingUp className="h-5 w-5 text-primary mr-2" />
-                <h3 className="font-semibold">Spending Trend</h3>
+                <h3 className="font-semibold">Xarajatlar oʻzgarishi</h3>
               </div>
               <div className="flex items-center">
                 <p className="text-2xl font-bold">
                   {insights.spendingTrend > 0 ? "+" : ""}{insights.spendingTrend.toFixed(1)}%
                 </p>
                 <span className={`ml-2 text-sm ${insights.spendingTrend > 0 ? "text-rose-500" : "text-emerald-500"}`}>
-                  {insights.spendingTrend > 0 ? "increase" : "decrease"}
+                  {insights.spendingTrend > 0 ? "oshish" : "kamayish"}
                 </span>
               </div>
               <p className="text-sm text-muted-foreground mt-1">
-                Compared to the previous 15 days
+                Oldingi 15 kun bilan taqqoslaganda
               </p>
             </div>
           </TabsContent>
@@ -166,7 +167,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
             <div className="bg-gradient-to-br from-amber-500/10 to-amber-500/5 p-4 rounded-lg">
               <div className="flex items-center mb-2">
                 <Lightbulb className="h-5 w-5 text-amber-500 mr-2" />
-                <h3 className="font-semibold">Personalized Tips</h3>
+                <h3 className="font-semibold">Shaxsiy maslahatlar</h3>
               </div>
               <ul className="space-y-2 mt-2">
                 {insights.savingsRate < 20 && (
@@ -174,7 +175,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
                     <span className="bg-amber-500/20 p-1 rounded-full mr-2 mt-0.5">
                       <Lightbulb className="h-3 w-3 text-amber-600" />
                     </span>
-                    <span>Try to increase your savings rate to at least 20% for better financial health.</span>
+                    <span>Moliyaviy holatingizni yaxshilash uchun jamgʻarma ulushini kamida 20% ga yetkazishga harakat qiling.</span>
                   </li>
                 )}
                 
@@ -183,7 +184,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
                     <span className="bg-amber-500/20 p-1 rounded-full mr-2 mt-0.5">
                       <Lightbulb className="h-3 w-3 text-amber-600" />
                     </span>
-                    <span>Your highest spending is in <strong>{insights.topCategory.name}</strong>. Consider if there are ways to optimize this category.</span>
+                    <span>Eng koʻp xarajat <strong>{categoryLabel(insights.topCategory.name)}</strong> toifasiga toʻgʻri keladi. Bu xarajatni kamaytirish yoʻllarini koʻrib chiqing.</span>
                   </li>
                 )}
                 
@@ -192,7 +193,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
                     <span className="bg-amber-500/20 p-1 rounded-full mr-2 mt-0.5">
                       <Lightbulb className="h-3 w-3 text-amber-600" />
                     </span>
-                    <span>Your spending has increased by {insights.spendingTrend.toFixed(1)}% recently. Review your recent transactions to identify areas to cut back.</span>
+                    <span>Soʻnggi paytda xarajatlaringiz {insights.spendingTrend.toFixed(1)}% ga oshdi. Kamaytirish mumkin boʻlgan xarajatlarni topish uchun tranzaksiyalarni koʻrib chiqing.</span>
                   </li>
                 )}
                 
@@ -200,7 +201,7 @@ export function QuickInsights({ transactions, currency, onClose }: QuickInsights
                   <span className="bg-amber-500/20 p-1 rounded-full mr-2 mt-0.5">
                     <Lightbulb className="h-3 w-3 text-amber-600" />
                   </span>
-                  <span>Set up automatic transfers to a savings account on payday to make saving effortless.</span>
+                  <span>Jamgʻarishni osonlashtirish uchun maosh tushadigan kuni jamgʻarma hisobiga avtomatik oʻtkazmalarni sozlang.</span>
                 </li>
               </ul>
             </div>

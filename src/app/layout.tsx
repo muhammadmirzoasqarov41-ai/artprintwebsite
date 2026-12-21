@@ -9,8 +9,8 @@ import { Header } from '@/components/layout/Header';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 
 export const metadata: Metadata = {
-  title: 'SpendSense - Smart Spending Insights',
-  description: 'Understand your spending, make smarter financial decisions with SpendSense.',
+  title: 'SpendSense — Shaxsiy moliya boshqaruvi',
+  description: 'Xarajatlaringizni kuzating, tahlil qiling va moliyaviy qarorlarni ishonch bilan qabul qiling.',
 };
 
 export default function RootLayout({
@@ -19,7 +19,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="uz" suppressHydrationWarning>
       <head>
         <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='currentColor'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='m12%2014%204-4'/%3E%3Cpath%20d='M3.34%2019a10%2010%200%201%201%2017.32%200'/%3E%3C/svg%3E" type="image/svg+xml" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />

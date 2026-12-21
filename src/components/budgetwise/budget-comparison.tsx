@@ -28,6 +28,7 @@ import { AlertTriangle, DollarSign } from "lucide-react";
 import type { Transaction } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { categoryLabel, formatUzbekMonth } from "@/lib/localization";
 import { startOfMonth, endOfMonth, isWithinInterval, parseISO, format } from "date-fns";
 
 interface BudgetComparisonProps {
@@ -52,7 +53,7 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
     for (let i = 0; i < 12; i++) {
       const date = new Date(today.getFullYear(), today.getMonth() - i, 1);
       const value = format(date, 'yyyy-MM');
-      const label = format(date, 'MMMM yyyy');
+      const label = formatUzbekMonth(date);
       options.push({ value, label });
     }
     
@@ -139,15 +140,15 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
       
       return (
         <div className="p-3 bg-background border border-border rounded-md shadow-lg">
-          <p className="font-semibold text-sm">{data.category}</p>
+          <p className="font-semibold text-sm">{categoryLabel(data.category)}</p>
           <div className="space-y-1 mt-2">
             <p className="text-sm text-blue-500">
-              Actual: {formatCurrency(data.actual, currency)}
+              Haqiqiy: {formatCurrency(data.actual, currency)}
             </p>
             {data.budget !== null && (
               <>
                 <p className="text-sm text-green-500">
-                  Budget: {formatCurrency(data.budget, currency)}
+                  Byudjet: {formatCurrency(data.budget, currency)}
                 </p>
                 <p className="text-sm" style={{ 
                   color: data.status === 'over' 
@@ -157,17 +158,17 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
                       : 'rgb(34, 197, 94)' 
                 }}>
                   {data.status === 'over' 
-                    ? `${formatCurrency(Math.abs(data.difference), currency)} over budget` 
-                    : `${formatCurrency(data.difference, currency)} remaining`}
+                    ? `${formatCurrency(Math.abs(data.difference), currency)} byudjetdan oshdi`
+                    : `${formatCurrency(data.difference, currency)} qoldi`}
                 </p>
                 <p className="text-sm font-medium">
-                  {data.percentUsed.toFixed(0)}% of budget used
+                  {data.percentUsed.toFixed(0)}% byudjet sarflandi
                 </p>
               </>
             )}
             {data.budget === null && (
               <p className="text-sm text-amber-500">
-                No budget set
+                Byudjet belgilanmagan
               </p>
             )}
           </div>
@@ -195,14 +196,14 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
           <div>
             <CardTitle className="font-headline text-2xl flex items-center">
               <DollarSign className="mr-2 h-6 w-6 text-primary" />
-              Budget vs. Actual
+              Byudjet va haqiqiy chiqim
             </CardTitle>
-            <CardDescription>Compare your spending against your budget</CardDescription>
+            <CardDescription>Chiqimlaringizni byudjet bilan solishtiring</CardDescription>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <Select value={selectedMonth} onValueChange={setSelectedMonth}>
               <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Select Month" />
+                <SelectValue placeholder="Oyni tanlang" />
               </SelectTrigger>
               <SelectContent>
                 {monthOptions.map(option => (
@@ -219,19 +220,19 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
         <div className="mb-6 p-4 rounded-lg bg-muted/50">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-              <h3 className="text-lg font-semibold">Monthly Summary</h3>
+              <h3 className="text-lg font-semibold">Oylik xulosa</h3>
               <p className="text-sm text-muted-foreground">
-                {format(new Date(selectedMonth), 'MMMM yyyy')}
+                {formatUzbekMonth(new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)) - 1, 1))}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               {totals.budget > 0 ? (
                 <>
                   <Badge variant="outline" className="bg-blue-500/10 text-blue-500 border-blue-200">
-                    Actual: {formatCurrency(totals.actual, currency)}
+                    Haqiqiy: {formatCurrency(totals.actual, currency)}
                   </Badge>
                   <Badge variant="outline" className="bg-green-500/10 text-green-500 border-green-200">
-                    Budget: {formatCurrency(totals.budget, currency)}
+                    Byudjet: {formatCurrency(totals.budget, currency)}
                   </Badge>
                   <Badge 
                     variant="outline" 
@@ -244,14 +245,14 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
                     }`}
                   >
                     {totals.status === 'over' 
-                      ? `${formatCurrency(Math.abs(totals.difference), currency)} over budget` 
-                      : `${formatCurrency(totals.difference, currency)} remaining`}
+                      ? `${formatCurrency(Math.abs(totals.difference), currency)} byudjetdan oshdi`
+                      : `${formatCurrency(totals.difference, currency)} qoldi`}
                   </Badge>
                 </>
               ) : (
                 <div className="flex items-center gap-2 text-amber-500">
                   <AlertTriangle className="h-4 w-4" />
-                  <span className="text-sm">No budgets set</span>
+                  <span className="text-sm">Byudjetlar belgilanmagan</span>
                 </div>
               )}
             </div>
@@ -260,8 +261,8 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
 
         <Tabs defaultValue="bar" className="w-full" onValueChange={(value) => setViewMode(value as ViewMode)}>
           <TabsList className="mb-4">
-            <TabsTrigger value="bar">Bar Chart</TabsTrigger>
-            <TabsTrigger value="horizontal">Horizontal Bars</TabsTrigger>
+            <TabsTrigger value="bar">Ustunli diagramma</TabsTrigger>
+            <TabsTrigger value="horizontal">Gorizontal ustunlar</TabsTrigger>
           </TabsList>
           
           <TabsContent value="bar" className="h-[400px] w-full">
@@ -281,12 +282,12 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
                 <YAxis tickFormatter={(value) => formatCurrency(value, currency, undefined, true)} />
                 <Tooltip content={<CustomTooltip />} />
                 <Legend />
-                <Bar dataKey="actual" name="Actual Spending" fill="#3b82f6">
+                <Bar dataKey="actual" name="Haqiqiy chiqim" fill="#3b82f6">
                   {comparisonData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={getStatusColor(entry.status)} />
                   ))}
                 </Bar>
-                <Bar dataKey="budget" name="Budget" fill="#10b981" />
+                <Bar dataKey="budget" name="Byudjet" fill="#10b981" />
               </BarChart>
             </ResponsiveContainer>
           </TabsContent>
@@ -303,7 +304,7 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
                 <YAxis type="category" dataKey="category" width={90} />
                 <Tooltip content={<CustomTooltip />} />
                 <Legend />
-                <Bar dataKey="actual" name="Actual Spending" fill="#3b82f6" barSize={20}>
+                <Bar dataKey="actual" name="Haqiqiy chiqim" fill="#3b82f6" barSize={20}>
                   {comparisonData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={getStatusColor(entry.status)} />
                   ))}
@@ -314,7 +315,7 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
                     style={{ fontSize: '12px' }}
                   />
                 </Bar>
-                <Bar dataKey="budget" name="Budget" fill="#10b981" barSize={20} />
+                <Bar dataKey="budget" name="Byudjet" fill="#10b981" barSize={20} />
                 <ReferenceLine x={0} stroke="#666" />
               </BarChart>
             </ResponsiveContainer>
@@ -323,7 +324,7 @@ export function BudgetComparison({ transactions }: BudgetComparisonProps) {
         
         {comparisonData.length === 0 && (
           <div className="h-[400px] flex items-center justify-center">
-            <p className="text-muted-foreground">No expense data available for this month.</p>
+            <p className="text-muted-foreground">Bu oy uchun chiqimlar maʼlumoti mavjud emas.</p>
           </div>
         )}
       </CardContent>

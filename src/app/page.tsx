@@ -33,6 +33,7 @@ import { collection, addDoc, doc, updateDoc, deleteDoc, query, orderBy, onSnapsh
 import { useRouter } from "next/navigation";
 import { useAlert } from "@/contexts/AlertContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { categoryLabel } from "@/lib/localization";
 
 
 export default function SpendSensePage() { // Renamed component
@@ -69,7 +70,7 @@ export default function SpendSensePage() { // Renamed component
       setDataLoading(false);
     }, (err: any) => {
       console.error("Error fetching transactions: ", err.message, err.code, err.stack);
-      error(`Could not load transactions: ${err.message}`, "Error Fetching Data");
+      error("Tranzaksiyalarni yuklab bo‘lmadi. Internet aloqasini tekshirib, qayta urinib ko‘ring.", "Ma’lumotlarni yuklashda xatolik");
       setDataLoading(false);
     });
 
@@ -78,7 +79,7 @@ export default function SpendSensePage() { // Renamed component
 
   const handleSaveTransaction = async (transactionData: Omit<Transaction, "id">, existingId?: string) => {
     if (!user) {
-       error("You must be logged in to manage transactions.", "Not Authenticated");
+       error("Tranzaksiyalarni boshqarish uchun tizimga kiring.", "Tizimga kirilmagan")
       return;
     }
 
@@ -89,34 +90,34 @@ export default function SpendSensePage() { // Renamed component
             ...transactionData,
             date: transactionData.date
         });
-        success(`Successfully updated ${transactionData.category} for ${formatCurrency(transactionData.amount, currency)}.`, "Transaction Updated");
+        success(`${categoryLabel(transactionData.category)} tranzaksiyasi ${formatCurrency(transactionData.amount, currency)} miqdorida yangilandi.`, "Tranzaksiya yangilandi");
       } else { 
         const transactionsCol = collection(db, "users", user.uid, "transactions");
         await addDoc(transactionsCol, {
           ...transactionData,
           date: transactionData.date
         });
-        success(`Successfully recorded ${transactionData.category} for ${formatCurrency(transactionData.amount, currency)}.`, `${transactionData.type.charAt(0).toUpperCase() + transactionData.type.slice(1)} Added`);
+        success(`${categoryLabel(transactionData.category)} tranzaksiyasi ${formatCurrency(transactionData.amount, currency)} miqdorida saqlandi.`, transactionData.type === "income" ? "Kirim qo‘shildi" : "Xarajat qo‘shildi");
         setActiveDialog(null);
       }
     } catch (err: any) {
       console.error("Error saving transaction to Firestore: ", err.message, err.code, err.stack);
-      error(`Could not save transaction: ${err.message || 'Unknown error'}`, `Error ${existingId ? 'Updating' : 'Adding'} Transaction`);
+      error("Tranzaksiyani saqlab bo‘lmadi. Qayta urinib ko‘ring.", "Saqlashda xatolik");
     }
   };
 
   const handleDeleteTransaction = async (transactionId: string) => {
     if (!user) {
-      error("You must be logged in to delete transactions.", "Not Authenticated");
+      error("Tranzaksiyalarni oʻchirish uchun tizimga kiring.", "Tizimga kirilmagan");
       return;
     }
     try {
       const transactionDocRef = doc(db, "users", user.uid, "transactions", transactionId);
       await deleteDoc(transactionDocRef);
-      success("Successfully removed the transaction.", "Transaction Deleted");
+      success("Tranzaksiya muvaffaqiyatli oʻchirildi.", "Tranzaksiya oʻchirildi");
     } catch (err: any) {
       console.error("Error deleting transaction: ", err.message, err.code, err.stack);
-      error(`Could not delete transaction: ${err.message || 'Unknown error'}`, "Error Deleting Transaction");
+      error("Tranzaksiyani oʻchirib boʻlmadi. Qayta urinib koʻring.", "Oʻchirishda xatolik");
     }
   };
 
@@ -125,8 +126,8 @@ export default function SpendSensePage() { // Renamed component
       <div className="flex flex-col flex-1 items-center justify-center p-4 min-h-[70vh]">
         <div className="card-rich p-8 flex flex-col items-center animate-pulse-subtle">
           <Loader2 className="h-16 w-16 text-primary animate-spin mb-4" />
-          <h3 className="text-xl font-semibold mb-2">Loading SpendSense</h3>
-          <p className="text-muted-foreground">Preparing your financial dashboard...</p>
+          <h3 className="text-xl font-semibold mb-2">SpendSense yuklanmoqda</h3>
+          <p className="text-muted-foreground">Moliyaviy boshqaruv paneli tayyorlanmoqda...</p>
         </div>
       </div>
     );
@@ -135,7 +136,7 @@ export default function SpendSensePage() { // Renamed component
   if (!user && !authLoading) {
      return (
       <div className="flex flex-col flex-1 items-center justify-center p-4">
-        <p className="text-muted-foreground">Redirecting to login...</p>
+        <p className="text-muted-foreground">Kirish sahifasiga yoʻnaltirilmoqda...</p>
       </div>
     );
   }
@@ -144,10 +145,10 @@ export default function SpendSensePage() { // Renamed component
     <div className="container py-8">
       <div className="text-center mb-10 animate-fade-in">
         <h1 className="text-4xl font-bold mb-2 text-primary">
-          SpendSense Dashboard
+          SpendSense boshqaruv paneli
         </h1>
         <p className="text-muted-foreground max-w-2xl mx-auto">
-          Track your finances, analyze spending patterns, and make informed decisions with your personal financial assistant.
+          Moliyangizni kuzating, xarajat odatlaringizni tahlil qiling va shaxsiy moliyaviy yordamchingiz bilan puxta qarorlar qabul qiling.
         </p>
       </div>
       <div className="mb-8">
@@ -166,7 +167,7 @@ export default function SpendSensePage() { // Renamed component
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
                     <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
                   </svg>
-                  Overview Dashboard
+                  Umumiy koʻrinish
                 </span>
               </button>
               <button
@@ -181,7 +182,7 @@ export default function SpendSensePage() { // Renamed component
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M3 3a1 1 0 000 2v8a2 2 0 002 2h2.586l-1.293 1.293a1 1 0 101.414 1.414L10 15.414l2.293 2.293a1 1 0 001.414-1.414L12.414 15H15a2 2 0 002-2V5a1 1 0 100-2H3zm11.707 4.707a1 1 0 00-1.414-1.414L10 9.586 8.707 8.293a1 1 0 00-1.414 0l-2 2a1 1 0 101.414 1.414L8 10.414l1.293 1.293a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
                   </svg>
-                  Detailed Analysis
+                  Batafsil tahlil
                 </span>
               </button>
             </div>
@@ -203,7 +204,7 @@ export default function SpendSensePage() { // Renamed component
         {showExportDialog && (
           <Dialog open={showExportDialog} onOpenChange={setShowExportDialog}>
             <DialogContent className="sm:max-w-[800px] p-0">
-              <DialogTitle className="sr-only">Export & Share Dashboard</DialogTitle>
+              <DialogTitle className="sr-only">Boshqaruv panelini eksport qilish va ulashish</DialogTitle>
               <ExportDashboard 
                 userName={user?.displayName || undefined}
                 transactions={transactions}
@@ -238,7 +239,7 @@ export default function SpendSensePage() { // Renamed component
                       <path d="M4 4a2 2 0 00-2 2v1h16V6a2 2 0 00-2-2H4z" />
                       <path fillRule="evenodd" d="M18 9H2v5a2 2 0 002 2h12a2 2 0 002-2V9zM4 13a1 1 0 011-1h1a1 1 0 110 2H5a1 1 0 01-1-1zm5-1a1 1 0 100 2h1a1 1 0 100-2H9z" clipRule="evenodd" />
                     </svg>
-                    Record Transactions
+                    Tranzaksiyalarni kiritish
                   </h3>
                 </div>
                 <div className="p-6 space-y-5">
@@ -254,13 +255,13 @@ export default function SpendSensePage() { // Renamed component
                           <div className="text-emerald-600 dark:text-emerald-500 rounded-full p-1.5 mr-4">
                             <PlusCircle className="h-4 w-4" />
                           </div>
-                          <div className="font-medium text-base text-emerald-600 dark:text-emerald-500">Add Income</div>
+                          <div className="font-medium text-base text-emerald-600 dark:text-emerald-500">Kirim qoʻshish</div>
                         </div>
                       </Button>
                     </DialogTrigger>
                     <DialogContent className="sm:max-w-[450px] p-0 overflow-hidden" aria-describedby={undefined}>
                       <DialogHeader className="sr-only">
-                        <DialogTitle>Add Income</DialogTitle>
+                        <DialogTitle>Kirim qoʻshish</DialogTitle>
                       </DialogHeader>
                       <TransactionForm
                         type="income"
@@ -283,13 +284,13 @@ export default function SpendSensePage() { // Renamed component
                           <div className="text-rose-600 dark:text-rose-500 rounded-full p-1.5 mr-4">
                             <PlusCircle className="h-4 w-4" />
                           </div>
-                          <div className="font-medium text-base text-rose-600 dark:text-rose-500">Add Expense</div>
+                          <div className="font-medium text-base text-rose-600 dark:text-rose-500">Xarajat qoʻshish</div>
                         </div>
                       </Button>
                     </DialogTrigger>
                     <DialogContent className="sm:max-w-[450px] p-0 overflow-hidden" aria-describedby={undefined}>
                       <DialogHeader className="sr-only">
-                        <DialogTitle>Add Expense</DialogTitle>
+                        <DialogTitle>Chiqim qoʻshish</DialogTitle>
                       </DialogHeader>
                       <TransactionForm
                         type="expense"
