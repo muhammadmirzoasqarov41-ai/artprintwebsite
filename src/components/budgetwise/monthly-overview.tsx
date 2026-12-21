@@ -5,9 +5,9 @@ import * as React from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { TrendingDown, TrendingUp, Wallet, Target, CheckCircle, AlertTriangle } from "lucide-react";
 import type { Transaction, UserBudget } from "@/types";
-import { format } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { formatUzbekMonth } from "@/lib/localization";
 
 interface MonthlyOverviewProps {
   transactions: Transaction[];
@@ -57,7 +57,7 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
   const remainingBudget = totalBudgeted - totalExpenses;
 
   const displayCurrency = (amount: number) => {
-    if (authLoading && !userPreferences) return "Loading...";
+    if (authLoading && !userPreferences) return "Yuklanmoqda...";
     return formatCurrency(amount, currency);
   };
 
@@ -66,14 +66,14 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
   return (
     <Card className="shadow-lg">
       <CardHeader>
-        <CardTitle className="font-headline text-2xl">Monthly Overview</CardTitle>
-        <CardDescription>Summary for {format(new Date(), "MMMM yyyy")}</CardDescription>
+<CardTitle className="font-headline text-2xl">Oylik sharh</CardTitle>
+      <CardDescription>{formatUzbekMonth(new Date())} oyi uchun xulosa</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card className="bg-green-100 dark:bg-green-900/30 border-green-500">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-green-700 dark:text-green-300">Total Income</CardTitle>
+              <CardTitle className="text-sm font-medium text-green-700 dark:text-green-300">Jami kirim</CardTitle>
               <TrendingUp className="h-5 w-5 text-green-600 dark:text-green-400" />
             </CardHeader>
             <CardContent>
@@ -82,7 +82,7 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
           </Card>
           <Card className="bg-red-100 dark:bg-red-900/30 border-red-500">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-red-700 dark:text-red-300">Total Expenses</CardTitle>
+              <CardTitle className="text-sm font-medium text-red-700 dark:text-red-300">Jami chiqim</CardTitle>
               <TrendingDown className="h-5 w-5 text-red-600 dark:text-red-400" />
             </CardHeader>
             <CardContent>
@@ -91,7 +91,7 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
           </Card>
           <Card className={netBalance >= 0 ? "bg-blue-100 dark:bg-blue-900/30 border-blue-500" : "bg-orange-100 dark:bg-orange-900/30 border-orange-500"}>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-blue-700 dark:text-blue-300">Net Balance</CardTitle>
+              <CardTitle className="text-sm font-medium text-blue-700 dark:text-blue-300">Balans</CardTitle>
               <Wallet className="h-5 w-5 text-blue-600 dark:text-blue-400" />
             </CardHeader>
             <CardContent>
@@ -105,7 +105,7 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
             <Card className="bg-purple-100 dark:bg-purple-900/30 border-purple-500">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-purple-700 dark:text-purple-300">Total Budgeted (Expenses)</CardTitle>
+                <CardTitle className="text-sm font-medium text-purple-700 dark:text-purple-300">Chiqimlar uchun jami byudjet</CardTitle>
                 <Target className="h-5 w-5 text-purple-600 dark:text-purple-400" />
               </CardHeader>
               <CardContent>
@@ -114,7 +114,7 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
             </Card>
             <Card className={remainingBudget >= 0 ? "bg-teal-100 dark:bg-teal-900/30 border-teal-500" : "bg-amber-100 dark:bg-amber-900/30 border-amber-500"}>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-teal-700 dark:text-teal-300">Remaining Budget</CardTitle>
+                <CardTitle className="text-sm font-medium text-teal-700 dark:text-teal-300">Qolgan byudjet</CardTitle>
                 {remainingBudget >=0 ? <CheckCircle className="h-5 w-5 text-teal-600 dark:text-teal-400" /> : <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />}
               </CardHeader>
               <CardContent>
@@ -122,7 +122,7 @@ export function MonthlyOverview({ transactions }: MonthlyOverviewProps) {
                   {displayCurrency(remainingBudget)}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {remainingBudget >= 0 ? "Under budget" : "Over budget"}
+                  {remainingBudget >= 0 ? "Byudjet doirasida" : "Byudjetdan oshgan"}
                 </p>
               </CardContent>
             </Card>

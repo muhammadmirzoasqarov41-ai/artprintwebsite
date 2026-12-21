@@ -22,6 +22,7 @@ import type { Transaction } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
 import { startOfMonth, endOfMonth, subMonths, parseISO, isWithinInterval } from "date-fns";
+import { categoryLabel } from "@/lib/localization";
 
 interface FinancialHealthProps {
   transactions: Transaction[];
@@ -202,11 +203,11 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
 
   // Get health score rating
   const getHealthRating = (score: number) => {
-    if (score >= 80) return { label: 'Excellent', color: 'text-green-500' };
-    if (score >= 60) return { label: 'Good', color: 'text-emerald-500' };
-    if (score >= 40) return { label: 'Fair', color: 'text-amber-500' };
-    if (score >= 20) return { label: 'Needs Improvement', color: 'text-orange-500' };
-    return { label: 'Poor', color: 'text-red-500' };
+    if (score >= 80) return { label: 'Aʼlo', color: 'text-green-500' };
+    if (score >= 60) return { label: 'Yaxshi', color: 'text-emerald-500' };
+    if (score >= 40) return { label: 'Oʻrtacha', color: 'text-amber-500' };
+    if (score >= 20) return { label: 'Yaxshilash kerak', color: 'text-orange-500' };
+    return { label: 'Qoniqarsiz', color: 'text-red-500' };
   };
 
   // Get color based on value (green for good, red for bad)
@@ -244,22 +245,22 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
   // Prepare data for radar chart
   const radarData = [
     {
-      metric: 'Savings Rate',
+      metric: 'Jamgʻarma ulushi',
       value: Math.max(0, Math.min(100, financialMetrics.currentSavingsRate)),
       fullMark: 100,
     },
     {
-      metric: 'Budget Adherence',
+      metric: 'Byudjetga rioya qilish',
       value: financialMetrics.budgetAdherence,
       fullMark: 100,
     },
     {
-      metric: 'Expense Diversity',
+      metric: 'Xarajatlar taqsimoti',
       value: financialMetrics.expenseDiversity,
       fullMark: 100,
     },
     {
-      metric: 'Income Stability',
+      metric: 'Kirim barqarorligi',
       value: financialMetrics.incomeStability,
       fullMark: 100,
     },
@@ -268,7 +269,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
   // Prepare data for radial bar chart
   const radialData = [
     {
-      name: 'Score',
+      name: 'Ball',
       value: financialMetrics.overallScore,
       fill: (() => {
         const score = financialMetrics.overallScore;
@@ -290,7 +291,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
         <div className="p-3 bg-background border border-border rounded-md shadow-lg">
           <p className="font-semibold text-sm">{data.metric}</p>
           <p className="text-sm mt-1">
-            Score: {data.value.toFixed(1)}
+            Ball: {data.value.toFixed(1)}
           </p>
         </div>
       );
@@ -304,22 +305,22 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
     
     // Savings rate advice
     if (financialMetrics.currentSavingsRate < 20) {
-      advice.push("Try to increase your savings rate by reducing non-essential expenses.");
+      advice.push("Zarur boʻlmagan xarajatlarni kamaytirib, jamgʻarma ulushingizni oshirishga harakat qiling.");
     }
     
     // Budget adherence advice
     if (financialMetrics.budgetAdherence < 70) {
-      advice.push(`${financialMetrics.categoriesWithinBudget} of ${financialMetrics.budgetedCategories} categories are within budget. Review your spending in over-budget categories.`);
+      advice.push(`${financialMetrics.budgetedCategories} toifadan ${financialMetrics.categoriesWithinBudget} tasida byudjet doirasida qoldingiz. Belgilangan limitdan oshgan xarajatlarni tekshiring.`);
     }
     
     // Income stability advice
     if (financialMetrics.incomeStability < 50) {
-      advice.push("Your income shows significant variation. Consider building an emergency fund to cover expenses during lower income periods.");
+      advice.push("Kirimlaringiz sezilarli oʻzgarib turibdi. Kirim kamaygan davrlardagi xarajatlarni qoplash uchun favqulodda jamgʻarma yarating.");
     }
     
     // Expense diversity advice
     if (financialMetrics.expenseDiversity < 40) {
-      advice.push("Your spending is concentrated in few categories. Review if this aligns with your financial priorities.");
+      advice.push("Xarajatlaringiz bir nechta toifada jamlangan. Bu taqsimot moliyaviy ustuvorliklaringizga mosligini tekshiring.");
     }
     
     return advice;
@@ -333,15 +334,15 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
       <CardHeader>
         <CardTitle className="font-headline text-2xl flex items-center">
           <Activity className="mr-2 h-6 w-6 text-primary" />
-          Financial Health Score
+          Moliyaviy salomatlik bahosi
         </CardTitle>
-        <CardDescription>A comprehensive assessment of your financial well-being</CardDescription>
+        <CardDescription>Moliyaviy holatingizning batafsil bahosi</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs defaultValue="score" className="w-full" onValueChange={(value) => setViewMode(value as 'score' | 'radar')}>
           <TabsList className="mb-4">
-            <TabsTrigger value="score">Score</TabsTrigger>
-            <TabsTrigger value="radar">Metrics</TabsTrigger>
+            <TabsTrigger value="score">Umumiy baho</TabsTrigger>
+            <TabsTrigger value="radar">Koʻrsatkichlar</TabsTrigger>
           </TabsList>
           
           <TabsContent value="score" className="space-y-6">
@@ -384,7 +385,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
             
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-4 rounded-lg border bg-card">
-                <h3 className="text-sm font-medium text-muted-foreground mb-1">Savings Rate</h3>
+                <h3 className="text-sm font-medium text-muted-foreground mb-1">Jamgʻarma ulushi</h3>
                 <div className="flex items-center">
                   <p className={`text-lg font-semibold ${getMetricColor(financialMetrics.currentSavingsRate)}`}>
                     {Math.max(0, financialMetrics.currentSavingsRate).toFixed(1)}%
@@ -398,7 +399,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
               </div>
               
               <div className="p-4 rounded-lg border bg-card">
-                <h3 className="text-sm font-medium text-muted-foreground mb-1">Budget Adherence</h3>
+                <h3 className="text-sm font-medium text-muted-foreground mb-1">Byudjetga rioya qilish</h3>
                 <div className="flex items-center">
                   <p className={`text-lg font-semibold ${getMetricColor(financialMetrics.budgetAdherence)}`}>
                     {financialMetrics.budgetAdherence.toFixed(1)}%
@@ -409,12 +410,12 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
                   className="h-2 mt-2" 
                 />
                 <p className="text-xs text-muted-foreground mt-1">
-                  {financialMetrics.categoriesWithinBudget} of {financialMetrics.budgetedCategories} categories within budget
+                  {financialMetrics.categoriesWithinBudget} ta {financialMetrics.budgetedCategories} toifadan byudjet doirasida
                 </p>
               </div>
               
               <div className="p-4 rounded-lg border bg-card">
-                <h3 className="text-sm font-medium text-muted-foreground mb-1">Income Stability</h3>
+                <h3 className="text-sm font-medium text-muted-foreground mb-1">Kirim barqarorligi</h3>
                 <p className={`text-lg font-semibold ${getMetricColor(financialMetrics.incomeStability)}`}>
                   {financialMetrics.incomeStability.toFixed(1)}%
                 </p>
@@ -425,7 +426,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
               </div>
               
               <div className="p-4 rounded-lg border bg-card">
-                <h3 className="text-sm font-medium text-muted-foreground mb-1">Expense Diversity</h3>
+                <h3 className="text-sm font-medium text-muted-foreground mb-1">Xarajatlar taqsimoti</h3>
                 <p className={`text-lg font-semibold ${getMetricColor(financialMetrics.expenseDiversity)}`}>
                   {financialMetrics.expenseDiversity.toFixed(1)}%
                 </p>
@@ -440,7 +441,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
               <div className="p-4 rounded-lg border bg-amber-500/10 space-y-2">
                 <div className="flex items-center">
                   <AlertTriangle className="h-5 w-5 text-amber-500 mr-2" />
-                  <h3 className="font-medium">Improvement Opportunities</h3>
+                  <h3 className="font-medium">Yaxshilash imkoniyatlari</h3>
                 </div>
                 <ul className="space-y-1 pl-7 list-disc text-sm">
                   {healthAdvice.map((advice, index) => (
@@ -458,7 +459,7 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
                 <PolarAngleAxis dataKey="metric" />
                 <PolarRadiusAxis angle={30} domain={[0, 100]} />
                 <Radar
-                  name="Financial Metrics"
+                  name="Moliyaviy koʻrsatkichlar"
                   dataKey="value"
                   stroke="#8884d8"
                   fill="#8884d8"
@@ -473,12 +474,12 @@ export function FinancialHealth({ transactions }: FinancialHealthProps) {
       <CardFooter className="flex justify-between border-t pt-4">
         <div className="flex items-center text-sm text-muted-foreground">
           <Info className="h-4 w-4 mr-1" />
-          <span>Based on your last 3 months of financial activity</span>
+          <span>Soʻnggi 3 oylik moliyaviy faoliyatingiz asosida</span>
         </div>
         {financialMetrics.overallScore >= 60 && (
           <Badge variant="outline" className="bg-green-500/10 text-green-500 border-green-200">
             <CheckCircle className="h-3 w-3 mr-1" />
-            Financially Healthy
+            Moliyaviy holat yaxshi
           </Badge>
         )}
       </CardFooter>

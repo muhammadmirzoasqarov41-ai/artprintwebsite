@@ -1,5 +1,6 @@
 import { Transaction } from "@/types";
 import { formatCurrency } from "./currencyUtils";
+import { categoryLabel, formatUzbekDate } from "./localization";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import ExcelJS from "exceljs";
@@ -26,7 +27,7 @@ export function generatePDF(
 
     // Helper for formatting currency without decimals
     function formatAmount(amount: number) {
-      return `${currency} ${Math.round(amount).toLocaleString()}`;
+      return formatCurrency(amount, currency);
     }
 
     // Monthly overview calculation
@@ -44,8 +45,8 @@ export function generatePDF(
     doc.setFontSize(13);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(80, 80, 80);
-    doc.text(`User: ${userName}`, 20, 28);
-    doc.text(`Currency: ${currency}`, 20, 36);
+    doc.text(`Foydalanuvchi: ${userName}`, 20, 28);
+    doc.text(`Valyuta: ${currency}`, 20, 36);
 
     let currentY = 48;
 
@@ -54,25 +55,25 @@ export function generatePDF(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(18);
       doc.setTextColor(0, 0, 0);
-      doc.text("Charts and Visualizations", 20, currentY);
+      doc.text("Diagrammalar va grafiklar", 20, currentY);
       doc.addImage(options.chartsImageDataUrl, "PNG", 20, currentY + 6, 170, 60);
       currentY = currentY + 78;
     }
 
     if (options?.includeTransactions !== false) {
       const tableData = transactions.map(transaction => [
-        new Date(transaction.date).toISOString().split('T')[0],
-        transaction.type,
-        transaction.category,
+        formatUzbekDate(transaction.date),
+        transaction.type === "income" ? "Kirim" : "Chiqim",
+        categoryLabel(transaction.category),
         [transaction.description, (transaction as any).notes].filter(Boolean).join(" | "),
         formatAmount(transaction.amount),
       ]);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(18);
       doc.setTextColor(0, 0, 0);
-      doc.text("Transaction History", 20, currentY + 12);
+      doc.text("Tranzaksiyalar tarixi", 20, currentY + 12);
       autoTable(doc, {
-        head: [["Date", "Type", "Category", "Description", "Amount"]],
+        head: [["Sana", "Turi", "Toifa", "Izoh", "Summa"]],
         body: tableData,
         startY: currentY + 16,
         styles: {
@@ -98,13 +99,13 @@ export function generatePDF(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(18);
       doc.setTextColor(0, 0, 0);
-      doc.text("Financial Summary", 20, currentY + 12);
+      doc.text("Moliyaviy xulosa", 20, currentY + 12);
       autoTable(doc, {
-        head: [["Type", "Amount"]],
+        head: [["Turi", "Summa"]],
         body: [
-          ["Total Income", formatAmount(summary.totalIncome)],
-          ["Total Expenses", formatAmount(summary.totalExpenses)],
-          ["Balance", formatAmount(summary.balance)],
+          ["Jami kirim", formatAmount(summary.totalIncome)],
+          ["Jami chiqim", formatAmount(summary.totalExpenses)],
+          ["Balans", formatAmount(summary.balance)],
         ],
         startY: currentY + 16,
         styles: {
@@ -177,23 +178,23 @@ export function calculateSummary(transactions: Transaction[]) {
 export function generateSummaryText(transactions: Transaction[], currency: string): string {
   const summary = calculateSummary(transactions);
   
-  let text = "FINANCIAL SUMMARY\n\n";
-  text += `Total Income: ${formatCurrency(summary.totalIncome, currency)}\n`;
-  text += `Total Expenses: ${formatCurrency(summary.totalExpenses, currency)}\n`;
-  text += `Balance: ${formatCurrency(summary.balance, currency)}\n\n`;
+  let text = "MOLIYAVIY XULOSA\n\n";
+  text += `Jami kirim: ${formatCurrency(summary.totalIncome, currency)}\n`;
+  text += `Jami chiqim: ${formatCurrency(summary.totalExpenses, currency)}\n`;
+  text += `Balans: ${formatCurrency(summary.balance, currency)}\n\n`;
   
-  text += "EXPENSES BY CATEGORY\n";
+  text += "TOIFALAR BOʻYICHA CHIQIMLAR\n";
   Object.entries(summary.expensesByCategory)
     .sort((a, b) => b[1] - a[1]) // Sort by amount descending
     .forEach(([category, amount]) => {
-      text += `${category}: ${formatCurrency(amount, currency)}\n`;
+      text += `${categoryLabel(category)}: ${formatCurrency(amount, currency)}\n`;
     });
   
-  text += "\nINCOME BY CATEGORY\n";
+  text += "\nTOIFALAR BOʻYICHA KIRIMLAR\n";
   Object.entries(summary.incomeByCategory)
     .sort((a, b) => b[1] - a[1]) // Sort by amount descending
     .forEach(([category, amount]) => {
-      text += `${category}: ${formatCurrency(amount, currency)}\n`;
+      text += `${categoryLabel(category)}: ${formatCurrency(amount, currency)}\n`;
     });
   
   return text;

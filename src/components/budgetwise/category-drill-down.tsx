@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Layers, Calendar, ArrowLeft, Search } from "lucide-react";
 import type { Transaction } from "@/types";
+import { categoryLabel, formatUzbekDate, formatUzbekMonth } from "@/lib/localization";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency, DEFAULT_CURRENCY } from "@/lib/currencyUtils";
 import { 
@@ -119,7 +120,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
         if (!acc[date]) {
           acc[date] = {
             date,
-            formattedDate: format(parseISO(transaction.date), 'MMM dd, yyyy'),
+            formattedDate: formatUzbekDate(transaction.date),
             total: 0,
             transactions: []
           };
@@ -178,20 +179,20 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
             <>
               <p className="font-semibold text-sm">{data.formattedDate}</p>
               <p className="text-sm mt-1">
-                Total: {formatCurrency(data.total, currency)}
+                Jami: {formatCurrency(data.total, currency)}
               </p>
               <p className="text-sm text-muted-foreground">
-                {data.transactions.length} transaction{data.transactions.length !== 1 ? 's' : ''}
+                {data.transactions.length} ta tranzaksiya
               </p>
             </>
           ) : (
             <>
-              <p className="font-semibold text-sm">{data.category}</p>
+              <p className="font-semibold text-sm">{categoryLabel(data.category)}</p>
               <p className="text-sm mt-1">
-                Total: {formatCurrency(data.total, currency)}
+                Jami: {formatCurrency(data.total, currency)}
               </p>
               <p className="text-sm text-muted-foreground">
-                {data.count} transaction{data.count !== 1 ? 's' : ''}
+                {data.count} ta tranzaksiya
               </p>
             </>
           )}
@@ -211,7 +212,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
     return (
       <g>
         <text x={cx} y={cy - 15} dy={8} textAnchor="middle" fill={fill} className="text-sm font-medium">
-          {payload.category}
+          {categoryLabel(payload.category)}
         </text>
         <text x={cx} y={cy + 15} dy={8} textAnchor="middle" fill={fill} className="text-xs">
           {formatCurrency(value, currency)}
@@ -250,7 +251,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
       if (!acc[dateStr]) {
         acc[dateStr] = {
           date: dateStr,
-          formattedDate: format(parseISO(transaction.date), 'MMMM d, yyyy'),
+          formattedDate: formatUzbekDate(transaction.date),
           transactions: []
         };
       }
@@ -279,15 +280,15 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
   const getTimeFrameLabel = () => {
     switch (timeFrame) {
       case 'thisMonth':
-        return format(new Date(), 'MMMM yyyy');
+        return formatUzbekMonth(new Date());
       case '3months':
-        return `Last 3 Months (${format(subMonths(new Date(), 2), 'MMM yyyy')} - ${format(new Date(), 'MMM yyyy')})`;
+        return `Soʻnggi 3 oy: ${formatUzbekMonth(subMonths(new Date(), 2), 'MMM yyyy')} – ${formatUzbekMonth(new Date(), 'MMM yyyy')}`;
       case '6months':
-        return `Last 6 Months (${format(subMonths(new Date(), 5), 'MMM yyyy')} - ${format(new Date(), 'MMM yyyy')})`;
+        return `Soʻnggi 6 oy: ${formatUzbekMonth(subMonths(new Date(), 5), 'MMM yyyy')} – ${formatUzbekMonth(new Date(), 'MMM yyyy')}`;
       case '1year':
-        return `Last 12 Months (${format(subMonths(new Date(), 11), 'MMM yyyy')} - ${format(new Date(), 'MMM yyyy')})`;
+        return `Soʻnggi 12 oy: ${formatUzbekMonth(subMonths(new Date(), 11), 'MMM yyyy')} – ${formatUzbekMonth(new Date(), 'MMM yyyy')}`;
       case 'all':
-        return 'All Time';
+        return 'Barcha vaqt';
       default:
         return '';
     }
@@ -306,32 +307,32 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 onClick={handleBackToCategories}
               >
                 <ArrowLeft className="h-4 w-4" />
-                <span className="sr-only">Back</span>
+                <span className="sr-only">Orqaga</span>
               </Button>
             )}
             <div>
               <CardTitle className="font-headline text-2xl flex items-center">
                 <Layers className="mr-2 h-6 w-6 text-primary" />
-                {selectedCategory ? selectedCategory : 'Category Analysis'}
+                {selectedCategory ? categoryLabel(selectedCategory) : 'Toifalar tahlili'}
               </CardTitle>
               <CardDescription>
                 {selectedCategory 
-                  ? `Detailed breakdown of ${selectedCategory} expenses` 
-                  : 'Drill down into your spending categories'}
+                  ? `${categoryLabel(selectedCategory)} toifasidagi xarajatlar batafsil tahlili`
+                  : 'Xarajat toifalarini batafsil koʻring'}
               </CardDescription>
             </div>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <Select value={timeFrame} onValueChange={(value: TimeFrame) => setTimeFrame(value)}>
               <SelectTrigger className="w-[160px]">
-                <SelectValue placeholder="Time Period" />
+                <SelectValue placeholder="Davr" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="thisMonth">This Month</SelectItem>
-                <SelectItem value="3months">Last 3 Months</SelectItem>
-                <SelectItem value="6months">Last 6 Months</SelectItem>
-                <SelectItem value="1year">Last Year</SelectItem>
-                <SelectItem value="all">All Time</SelectItem>
+                <SelectItem value="thisMonth">Joriy oy</SelectItem>
+                <SelectItem value="3months">Soʻnggi 3 oy</SelectItem>
+                <SelectItem value="6months">Soʻnggi 6 oy</SelectItem>
+                <SelectItem value="1year">Soʻnggi 12 oy</SelectItem>
+                <SelectItem value="all">Barcha vaqt</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -346,8 +347,8 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
           // Category overview
           <Tabs defaultValue="pie" className="w-full" onValueChange={(value) => setViewMode(value as ViewMode)}>
             <TabsList className="mb-4">
-              <TabsTrigger value="pie">Pie Chart</TabsTrigger>
-              <TabsTrigger value="bar">Bar Chart</TabsTrigger>
+              <TabsTrigger value="pie">Doiraviy diagramma</TabsTrigger>
+              <TabsTrigger value="bar">Ustunli diagramma</TabsTrigger>
             </TabsList>
             
             <TabsContent value="pie" className="h-[400px] w-full">
@@ -377,7 +378,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 </ResponsiveContainer>
               ) : (
                 <div className="h-full flex items-center justify-center">
-                  <p className="text-muted-foreground">No expense data available for this period.</p>
+                  <p className="text-muted-foreground">Bu davr uchun chiqim maʼlumotlari mavjud emas.</p>
                 </div>
               )}
             </TabsContent>
@@ -393,6 +394,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                     <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                     <XAxis 
                       dataKey="category" 
+                      tickFormatter={(value) => categoryLabel(String(value))}
                       angle={-45} 
                       textAnchor="end" 
                       height={70} 
@@ -400,7 +402,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                     />
                     <YAxis tickFormatter={(value) => formatCurrency(value, currency, undefined, true)} />
                     <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="total" name="Total Spent" radius={[4, 4, 0, 0]}>
+                    <Bar dataKey="total" name="Jami chiqim" radius={[4, 4, 0, 0]}>
                       {categoryData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                       ))}
@@ -409,7 +411,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 </ResponsiveContainer>
               ) : (
                 <div className="h-full flex items-center justify-center">
-                  <p className="text-muted-foreground">No expense data available for this period.</p>
+                  <p className="text-muted-foreground">Bu davr uchun chiqim maʼlumotlari mavjud emas.</p>
                 </div>
               )}
             </TabsContent>
@@ -418,8 +420,8 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
           // Category detail view
           <Tabs defaultValue="bar" className="w-full" onValueChange={(value) => setViewMode(value as ViewMode)}>
             <TabsList className="mb-4">
-              <TabsTrigger value="bar">Timeline</TabsTrigger>
-              <TabsTrigger value="transactions">Transactions</TabsTrigger>
+              <TabsTrigger value="bar">Vaqt boʻyicha</TabsTrigger>
+              <TabsTrigger value="transactions">Tranzaksiyalar</TabsTrigger>
             </TabsList>
             
             <TabsContent value="bar" className="h-[400px] w-full">
@@ -439,12 +441,12 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                     />
                     <YAxis tickFormatter={(value) => formatCurrency(value, currency, undefined, true)} />
                     <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="total" name="Amount" fill={COLORS[0]} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="total" name="Summa" fill={COLORS[0]} radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
                 <div className="h-full flex items-center justify-center">
-                  <p className="text-muted-foreground">No {selectedCategory} expenses found for this period.</p>
+                  <p className="text-muted-foreground">Bu davr uchun {categoryLabel(selectedCategory)} toifasida xarajatlar topilmadi.</p>
                 </div>
               )}
             </TabsContent>
@@ -471,7 +473,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                                 )}
                               </div>
                               <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">
-                                {transaction.category}
+                                {categoryLabel(transaction.category)}
                               </Badge>
                             </div>
                           </div>
@@ -482,7 +484,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 </ScrollArea>
               ) : (
                 <div className="h-full flex items-center justify-center">
-                  <p className="text-muted-foreground">No {selectedCategory} expenses found for this period.</p>
+                  <p className="text-muted-foreground">Bu davr uchun {categoryLabel(selectedCategory)} toifasida xarajatlar topilmadi.</p>
                 </div>
               )}
             </TabsContent>
@@ -492,12 +494,12 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
       <CardFooter className="flex justify-between border-t pt-4">
         <p className="text-sm text-muted-foreground">
           {selectedCategory 
-            ? `${categoryTransactions.length} transaction${categoryTransactions.length !== 1 ? 's' : ''} in ${selectedCategory}` 
-            : `${categoryData.length} spending categor${categoryData.length !== 1 ? 'ies' : 'y'}`}
+            ? `${categoryTransactions.length} ta tranzaksiya · ${categoryLabel(selectedCategory)} toifasi`
+            : `${categoryData.length} ta xarajat toifasi`}
         </p>
         {!selectedCategory && categoryData.length > 0 && (
           <p className="text-sm font-medium">
-            Total: {formatCurrency(categoryData.reduce((sum, item) => sum + item.total, 0), currency)}
+            Jami: {formatCurrency(categoryData.reduce((sum, item) => sum + item.total, 0), currency)}
           </p>
         )}
       </CardFooter>

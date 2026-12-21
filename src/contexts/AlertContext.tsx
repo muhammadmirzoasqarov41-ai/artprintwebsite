@@ -28,10 +28,10 @@ export function AlertProvider({ children }: { children: React.ReactNode }) {
     };
 
     const defaultTitles = {
-      success: 'Success',
-      error: 'Error',
-      warning: 'Warning',
-      info: 'Information'
+      success: 'Muvaffaqiyatli',
+      error: 'Xatolik',
+      warning: 'Ogohlantirish',
+      info: 'Maʼlumot'
     };
 
     const variants = {

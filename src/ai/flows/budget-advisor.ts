@@ -14,6 +14,7 @@ import {ai} from '@/ai/genkit';
 import {z} from 'genkit';
 import type { CurrencyCode } from '@/lib/currencyUtils';
 import { DEFAULT_CURRENCY } from '@/lib/currencyUtils';
+import { categoryLabel } from '@/lib/localization';
 
 const BudgetAdvisorInputSchema = z.object({
   income: z.number().describe('Total monthly income.'),
@@ -45,18 +46,16 @@ const prompt = ai.definePrompt({
   name: 'budgetAdvisorPrompt',
   input: {schema: BudgetAdvisorInputSchema},
   output: {schema: BudgetAdvisorOutputSchema},
-  prompt: `You are a personal finance advisor. Analyze the user's income, expenses, and financial goals to provide personalized budget adjustment suggestions.
-The financial figures are in {{currencyCode}}.
+  prompt: `Siz shaxsiy moliya boʻyicha maslahatchisiz. Foydalanuvchining daromadi, xarajatlari va moliyaviy maqsadlarini tahlil qilib, byudjetni yaxshilash boʻyicha amaliy tavsiyalar bering. Javobni faqat oʻzbek tilida, lotin yozuvida yozing. Barcha summalar {{currencyCode}} valyutasida.
 
-Income: {{income}}
-Expenses:
+Oylik daromad: {{income}}
+Xarajatlar:
 {{#each expenses}}
-  - Category: {{this.category}}, Amount: {{this.amount}}
+  - Toifa: {{this.category}}, summa: {{this.amount}}
 {{/each}}
-Financial Goals: {{financialGoals}}
+Moliyaviy maqsadlar: {{financialGoals}}
 
-Based on this information, provide a list of actionable suggestions to optimize their budget. Focus on areas where they can reduce spending or allocate funds more effectively.
-Suggestions:`,
+Xarajatni kamaytirish yoki mablagʻni samaraliroq taqsimlash mumkin boʻlgan yoʻnalishlarga eʼtibor qarating. Har bir tavsiya aniq, foydali va dalda beruvchi boʻlsin. Faqat tavsiyalar roʻyxatini qaytaring.`
 });
 
 const budgetAdvisorFlow = ai.defineFlow(
@@ -66,7 +65,14 @@ const budgetAdvisorFlow = ai.defineFlow(
     outputSchema: BudgetAdvisorOutputSchema,
   },
   async input => {
-    const {output} = await prompt(input);
+    const localizedInput = {
+      ...input,
+      expenses: input.expenses.map((expense) => ({
+        ...expense,
+        category: categoryLabel(expense.category),
+      })),
+    };
+    const {output} = await prompt(localizedInput);
     return output!;
   }
 );

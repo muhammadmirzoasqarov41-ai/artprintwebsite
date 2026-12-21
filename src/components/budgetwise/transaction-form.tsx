@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import type { Transaction } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { categoryLabel, formatTashkentDateInput, parseTashkentDateInput } from "@/lib/localization";
 
 interface TransactionFormProps {
   type: "income" | "expense";
@@ -46,9 +47,9 @@ interface TransactionFormProps {
 }
 
 const formSchema = z.object({
-  amount: z.coerce.number().positive({ message: "Amount must be positive." }),
-  category: z.string().min(1, { message: "Category is required." }),
-  date: z.date({ required_error: "Date is required." }),
+  amount: z.coerce.number().positive({ message: "Summa noldan katta boʻlishi kerak." }),
+  category: z.string().min(1, { message: "Toifani tanlang." }),
+  date: z.date({ required_error: "Sanani tanlang." }),
   notes: z.string().optional(),
 });
 
@@ -146,14 +147,14 @@ export function TransactionForm({
             </div>
             <div>
               <h3 className="font-semibold text-lg tracking-tight">
-                {formMode === 'edit' ? 'Edit Transaction' : type === 'income' ? 'New Income' : 'New Expense'}
+                {formMode === 'edit' ? 'Tranzaksiyani tahrirlash' : type === 'income' ? 'Yangi kirim' : 'Yangi chiqim'}
               </h3>
               <p className="text-sm text-muted-foreground mt-0.5">
                 {formMode === 'edit' 
-                  ? 'Update the details of your transaction' 
+                  ? 'Tranzaksiya maʼlumotlarini yangilang'
                   : type === 'income' 
-                    ? 'Record a new source of income' 
-                    : 'Record a new expense'}
+                    ? 'Yangi kirim manbasini kiriting'
+                    : 'Yangi chiqimni kiriting'}
               </p>
             </div>
           </div>
@@ -167,7 +168,7 @@ export function TransactionForm({
           name="amount"
           render={({ field }) => (
             <FormItem className="space-y-2">
-              <FormLabel className="text-sm font-medium">Amount ({currency})</FormLabel>
+              <FormLabel className="text-sm font-medium">Summa ({currency})</FormLabel>
               <FormControl>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -197,7 +198,7 @@ export function TransactionForm({
             name="category"
             render={({ field }) => (
               <FormItem className="space-y-2">
-                <FormLabel className="text-sm font-medium">Category</FormLabel>
+                <FormLabel className="text-sm font-medium">Toifa</FormLabel>
                 <Select
                   onValueChange={field.onChange}
                   defaultValue={field.value}
@@ -209,7 +210,7 @@ export function TransactionForm({
                       themeColors.inputFocus,
                       themeColors.focusRing
                     )}>
-                      <SelectValue placeholder={`Select a category`} />
+                      <SelectValue placeholder={`Toifani tanlang`} />
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent className={cn(
@@ -217,7 +218,7 @@ export function TransactionForm({
                   )}>
                     {categories.map((cat) => (
                       <SelectItem key={cat} value={cat}>
-                        {cat}
+{categoryLabel(cat)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -232,7 +233,7 @@ export function TransactionForm({
             name="date"
             render={({ field }) => (
               <FormItem className="space-y-2">
-                <FormLabel className="text-sm font-medium">Date</FormLabel>
+                <FormLabel className="text-sm font-medium">Sana (Toshkent vaqti)</FormLabel>
                 <FormControl>
                   <input
                     type="date"
@@ -240,18 +241,16 @@ export function TransactionForm({
                       "w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
                       !field.value && "text-muted-foreground"
                     )}
-                    value={field.value ? format(field.value, "yyyy-MM-dd") : ""}
+                    value={field.value ? formatTashkentDateInput(field.value) : ""}
                     onChange={(e) => {
                       if (e.target.value) {
                         // Create date at noon to avoid timezone issues
-                        const [year, month, day] = e.target.value.split('-').map(Number);
-                        const date = new Date(year, month - 1, day, 12, 0, 0);
-                        field.onChange(date);
+                        field.onChange(parseTashkentDateInput(e.target.value));
                       } else {
                         field.onChange(null);
                       }
                     }}
-                    max={format(new Date(), "yyyy-MM-dd")}
+                    max={formatTashkentDateInput(new Date())}
                     min="1900-01-01"
                   />
                 </FormControl>
@@ -266,10 +265,10 @@ export function TransactionForm({
           name="notes"
           render={({ field }) => (
             <FormItem className="space-y-2">
-              <FormLabel className="text-sm font-medium">Notes (Optional)</FormLabel>
+              <FormLabel className="text-sm font-medium">Izoh (ixtiyoriy)</FormLabel>
               <FormControl>
                 <Textarea 
-                  placeholder={`Add any details about this transaction...`} 
+                  placeholder={`Tranzaksiya haqida qoʻshimcha maʼlumot kiriting...`}
                   className={cn(
                     "min-h-[80px] transition-all",
                     themeColors.inputFocus,
@@ -293,7 +292,7 @@ export function TransactionForm({
             )}
           >
             {formMode === 'edit' ? <Edit3 className="mr-2 h-4 w-4" /> : <PlusCircle className="mr-2 h-4 w-4" />}
-            {formMode === 'edit' ? 'Update Transaction' : `Add ${type.charAt(0).toUpperCase() + type.slice(1)}`}
+            {formMode === 'edit' ? 'Tranzaksiyani yangilash' : type === 'income' ? 'Kirim qoʻshish' : 'Chiqim qoʻshish'}
           </Button>
         </div>
       </form>

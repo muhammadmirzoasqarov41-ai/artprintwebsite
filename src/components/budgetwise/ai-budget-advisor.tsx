@@ -13,6 +13,7 @@ import type { Transaction } from "@/types";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { DEFAULT_CURRENCY } from "@/lib/currencyUtils";
+import { categoryLabel } from "@/lib/localization";
 
 interface AiBudgetAdvisorProps {
   transactions: Transaction[];
@@ -46,12 +47,12 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
 
     const expenses = monthlyTransactions
       .filter(t => t.type === 'expense')
-      .map(t => ({ category: t.category, amount: t.amount }));
+      .map(t => ({ category: categoryLabel(t.category), amount: t.amount }));
 
     if (income === 0 && expenses.length === 0) {
       toast({
-        title: "Not Enough Data",
-        description: "Please add some income and expenses for the current month to get advice.",
+        title: "Maʼlumot yetarli emas",
+        description: "Tavsiya olish uchun joriy oyga kirim va chiqimlarni kiriting.",
         variant: "destructive",
       });
       setIsLoading(false);
@@ -61,7 +62,7 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
     const input: BudgetAdvisorInput = {
       income,
       expenses,
-      financialGoals: financialGoals || "General financial health improvement.",
+      financialGoals: financialGoals || "Moliyaviy holatni yaxshilash.",
       currencyCode: currency,
     };
 
@@ -69,14 +70,14 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
       const result = await budgetAdvisor(input);
       setAdvice(result);
       toast({
-        title: "Budget Advice Generated!",
-        description: "Check out your personalized suggestions.",
+        title: "Byudjet tavsiyalari tayyor",
+        description: "Siz uchun tayyorlangan tavsiyalar bilan tanishing."
       });
     } catch (error) {
       console.error("Error getting budget advice:", error);
       toast({
-        title: "Error",
-        description: "Could not generate budget advice. Please try again.",
+        title: "Xatolik",
+        description: "Byudjet tavsiyalarini yaratib boʻlmadi. Qayta urinib koʻring.",
         variant: "destructive",
       });
     } finally {
@@ -89,16 +90,16 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
       <CardHeader>
         <CardTitle className="font-headline text-2xl flex items-center">
           <Sparkles className="mr-2 h-6 w-6 text-primary" />
-          AI Budget Advisor
+          Sunʼiy intellekt asosidagi byudjet maslahatchisi
         </CardTitle>
-        <CardDescription>Get personalized suggestions to optimize your budget (in {currency}).</CardDescription>
+        <CardDescription>Byudjetingizni yaxshilash boʻyicha shaxsiy tavsiyalar oling ({currency}).</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div>
-          <Label htmlFor="financial-goals" className="text-sm font-medium">Your Financial Goals (Optional)</Label>
+          <Label htmlFor="financial-goals" className="text-sm font-medium">Moliyaviy maqsadlaringiz (ixtiyoriy)</Label>
           <Textarea
             id="financial-goals"
-            placeholder="E.g., save for a vacation, pay off debt, invest more..."
+            placeholder="Masalan: taʼtil uchun pul jamgʻarish, qarzni toʻlash yoki koʻproq sarmoya kiritish..."
             value={financialGoals}
             onChange={(e) => setFinancialGoals(e.target.value)}
             className="mt-1"
@@ -106,7 +107,7 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
         </div>
         {advice && advice.suggestions.length > 0 && (
           <div className="space-y-2 pt-4">
-            <h3 className="text-lg font-semibold">Here's your advice:</h3>
+            <h3 className="text-lg font-semibold">Siz uchun tavsiyalar:</h3>
             <ul className="list-disc list-inside space-y-1 text-sm text-foreground/90 bg-primary/10 p-4 rounded-md">
               {advice.suggestions.map((suggestion, index) => (
                 <li key={index}>{suggestion}</li>
@@ -122,7 +123,7 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
           ) : (
             <Sparkles className="mr-2 h-4 w-4" />
           )}
-          Get AI Advice
+          AI tavsiyasini olish
         </Button>
       </CardFooter>
     </Card>

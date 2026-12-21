@@ -11,7 +11,7 @@ export function SiteFooter() {
           <span className="text-primary font-bold">SpendSense</span>
         </div>
         <p className="text-center text-sm leading-loose text-muted-foreground">
-          jule © 2025 - Your Personal Finance Companion.
+          SpendSense © 2025 — Shaxsiy moliya yordamchingiz.
         </p>
       </div>
     </footer>
