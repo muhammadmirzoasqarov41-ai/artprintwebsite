@@ -257,7 +257,7 @@ export default function ProfilePage() {
             <div className="relative group mb-6">
               <div className="absolute inset-0 rounded-full bg-gradient-to-r from-primary to-secondary blur-md opacity-30 -z-10 scale-110"></div>
               <Avatar key={localPhotoPreview || 'avatar-placeholder-key'} className="h-32 w-32 border-4 border-primary/50 group-hover:opacity-80 transition-opacity">
-                <AvatarImage src={localPhotoPreview || undefined} alt={user.displayName || user.email || "User"} />
+                <AvatarImage src={localPhotoPreview || undefined} alt={user.displayName || user.email || "Foydalanuvchi"} />
                 <AvatarFallback className="text-4xl bg-muted">
                   {getInitials(user.displayName)}
                 </AvatarFallback>
@@ -294,7 +294,7 @@ export default function ProfilePage() {
                 <div className="space-y-2">
                   <FormLabel htmlFor="email">Elektron pochta</FormLabel>
                   <Input id="email" type="email" value={user.email || ""} readOnly disabled className="bg-muted/50"/>
-                  <p className="text-xs text-muted-foreground">Email manzilini oʻzgartirib boʻlmaydi.</p>
+                  <p className="text-xs text-muted-foreground">Elektron pochta manzilini oʻzgartirib boʻlmaydi.</p>
                 </div>
                 
                 <FormField

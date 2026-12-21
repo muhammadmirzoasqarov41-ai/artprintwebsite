@@ -127,12 +127,12 @@ export function RecentTransactions({
                     {transaction.type === 'income' ? <TrendingUp className="h-3 w-3 mr-1" /> : <TrendingDown className="h-3 w-3 mr-1" />}
                     {displayCurrency(transaction.amount)}
                   </Badge>
-                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleEditClick(transaction)}>
+                  <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Tranzaksiyani tahrirlash" onClick={() => handleEditClick(transaction)}>
                     <Pencil className="h-4 w-4 text-blue-500" />
                   </Button>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-7 w-7">
+                      <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Tranzaksiyani oʻchirish">
                         <Trash2 className="h-4 w-4 text-red-500" />
                       </Button>
                     </AlertDialogTrigger>

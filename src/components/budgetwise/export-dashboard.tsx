@@ -50,7 +50,7 @@ export function ExportDashboard({ onClose, userName, transactions, currency }: E
 
       generatePDF(
         transactions,
-        userName ?? "User",
+        userName ?? "Foydalanuvchi",
         currency,
         `spendsense_summary_${date}`,
         {

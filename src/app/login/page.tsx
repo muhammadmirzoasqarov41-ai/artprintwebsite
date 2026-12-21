@@ -52,7 +52,7 @@ export default function LoginPage() {
     } catch (err: any) {
       let errorMessage = "Kutilmagan xatolik yuz berdi. Qayta urinib ko‘ring.";
       if (err.code === "auth/user-not-found" || err.code === "auth/wrong-password" || err.code === "auth/invalid-credential") {
-        errorMessage = "Email yoki parol noto‘g‘ri. Ma’lumotlaringizni tekshiring.";
+        errorMessage = "Elektron pochta manzili yoki parol notoʻgʻri. Maʼlumotlaringizni tekshiring.";
       } else if (err.code === "auth/too-many-requests") {
         errorMessage = "Kirish urinishlari soni oshib ketdi. Keyinroq urinib ko‘ring.";
       }
@@ -80,7 +80,7 @@ export default function LoginPage() {
                 <Input 
                   id="email" 
                   type="email" 
-                  placeholder="you@example.com" 
+                  placeholder="ism@example.com"
                   {...register("email")} 
                   className={errors.email ? "border-destructive focus-visible:ring-destructive" : ""}
                   aria-invalid={errors.email ? "true" : "false"}

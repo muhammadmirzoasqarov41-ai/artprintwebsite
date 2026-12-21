@@ -317,7 +317,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
               </CardTitle>
               <CardDescription>
                 {selectedCategory 
-                  ? `Detailed breakdown of ${selectedCategory} expenses` 
+                  ? `${categoryLabel(selectedCategory)} toifasidagi xarajatlar batafsil tahlili`
                   : 'Xarajat toifalarini batafsil koʻring'}
               </CardDescription>
             </div>
@@ -331,7 +331,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 <SelectItem value="thisMonth">Joriy oy</SelectItem>
                 <SelectItem value="3months">Soʻnggi 3 oy</SelectItem>
                 <SelectItem value="6months">Soʻnggi 6 oy</SelectItem>
-                <SelectItem value="1year">Oʻtgan yil</SelectItem>
+                <SelectItem value="1year">Soʻnggi 12 oy</SelectItem>
                 <SelectItem value="all">Barcha vaqt</SelectItem>
               </SelectContent>
             </Select>
@@ -394,6 +394,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                     <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                     <XAxis 
                       dataKey="category" 
+                      tickFormatter={(value) => categoryLabel(String(value))}
                       angle={-45} 
                       textAnchor="end" 
                       height={70} 
@@ -445,7 +446,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 </ResponsiveContainer>
               ) : (
                 <div className="h-full flex items-center justify-center">
-                  <p className="text-muted-foreground">Bu davr uchun {selectedCategory} toifasida xarajatlar topilmadi.</p>
+                  <p className="text-muted-foreground">Bu davr uchun {categoryLabel(selectedCategory)} toifasida xarajatlar topilmadi.</p>
                 </div>
               )}
             </TabsContent>
@@ -483,7 +484,7 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
                 </ScrollArea>
               ) : (
                 <div className="h-full flex items-center justify-center">
-                  <p className="text-muted-foreground">Bu davr uchun {selectedCategory} toifasida xarajatlar topilmadi.</p>
+                  <p className="text-muted-foreground">Bu davr uchun {categoryLabel(selectedCategory)} toifasida xarajatlar topilmadi.</p>
                 </div>
               )}
             </TabsContent>
@@ -493,12 +494,12 @@ export function CategoryDrillDown({ transactions }: CategoryDrillDownProps) {
       <CardFooter className="flex justify-between border-t pt-4">
         <p className="text-sm text-muted-foreground">
           {selectedCategory 
-            ? `${categoryTransactions.length} transaction${categoryTransactions.length !== 1 ? 's' : ''} in ${selectedCategory}` 
-            : `${categoryData.length} spending categor${categoryData.length !== 1 ? 'ies' : 'y'}`}
+            ? `${categoryTransactions.length} ta tranzaksiya · ${categoryLabel(selectedCategory)} toifasi`
+            : `${categoryData.length} ta xarajat toifasi`}
         </p>
         {!selectedCategory && categoryData.length > 0 && (
           <p className="text-sm font-medium">
-            Total: {formatCurrency(categoryData.reduce((sum, item) => sum + item.total, 0), currency)}
+            Jami: {formatCurrency(categoryData.reduce((sum, item) => sum + item.total, 0), currency)}
           </p>
         )}
       </CardFooter>

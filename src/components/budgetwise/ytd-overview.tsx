@@ -56,7 +56,7 @@ export function YtdOverview({ transactions }: YtdOverviewProps) {
       <CardHeader>
         <CardTitle className="font-headline text-2xl flex items-center">
           <CalendarDays className="mr-2 h-6 w-6 text-primary" />
-          Year-to-Date Overview ({currentYear})
+          Yil boshidan buyon umumiy sharh ({currentYear})
         </CardTitle>
         <CardDescription>Joriy yil uchun moliyaviy xulosangiz.</CardDescription>
       </CardHeader>

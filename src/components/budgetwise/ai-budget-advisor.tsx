@@ -90,7 +90,7 @@ export function AiBudgetAdvisor({ transactions }: AiBudgetAdvisorProps) {
       <CardHeader>
         <CardTitle className="font-headline text-2xl flex items-center">
           <Sparkles className="mr-2 h-6 w-6 text-primary" />
-          AI byudjet maslahatchisi
+          Sunʼiy intellekt asosidagi byudjet maslahatchisi
         </CardTitle>
         <CardDescription>Byudjetingizni yaxshilash boʻyicha shaxsiy tavsiyalar oling ({currency}).</CardDescription>
       </CardHeader>

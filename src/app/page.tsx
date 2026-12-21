@@ -196,6 +196,7 @@ export default function SpendSensePage() { // Renamed component
           variant="default"
           className="fixed bottom-8 right-8 z-10 shadow-lg rounded-full h-14 w-14 p-0"
           onClick={() => setShowExportDialog(true)}
+          aria-label="Boshqaruv panelini eksport qilish va ulashish"
         >
           <Share2 className="h-6 w-6" />
         </Button>

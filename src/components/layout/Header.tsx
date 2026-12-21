@@ -52,7 +52,7 @@ export function Header() {
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" className="relative h-10 w-10 rounded-full">
                     <Avatar className="h-10 w-10">
-                      <AvatarImage src={avatarSrc} alt={user.displayName || user.email || "User"} />
+                      <AvatarImage src={avatarSrc} alt={user.displayName || user.email || "Foydalanuvchi"} />
                       <AvatarFallback>{getInitials(user.email, user.displayName)}</AvatarFallback>
                     </Avatar>
                   </Button>
@@ -61,7 +61,7 @@ export function Header() {
                   <DropdownMenuLabel className="font-normal">
                     <div className="flex flex-col space-y-1">
                       <p className="text-sm font-medium leading-none">
-                        {user.displayName || "User"}
+                        {user.displayName || "Foydalanuvchi"}
                       </p>
                       <p className="text-xs leading-none text-muted-foreground">
                         {user.email}

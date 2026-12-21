@@ -62,7 +62,7 @@ export default function RegisterPage() {
     } catch (err: any) {
       let errorMessage = "Kutilmagan xatolik yuz berdi. Qayta urinib ko‘ring.";
       if (err.code === 'auth/email-already-in-use') {
-        errorMessage = "Bu email manzili allaqachon roʻyxatdan oʻtgan. Tizimga kiring.";
+        errorMessage = "Bu elektron pochta manzili allaqachon roʻyxatdan oʻtgan. Tizimga kiring.";
       } else if (err.code === 'auth/weak-password') {
         errorMessage = "Parol juda oddiy. Murakkabroq parol tanlang.";
       }
@@ -102,7 +102,7 @@ export default function RegisterPage() {
                 <Input 
                   id="email" 
                   type="email" 
-                  placeholder="you@example.com" 
+                  placeholder="ism@example.com"
                   {...register("email")}
                   className={errors.email ? "border-destructive focus-visible:ring-destructive" : ""}
                   aria-invalid={errors.email ? "true" : "false"}
