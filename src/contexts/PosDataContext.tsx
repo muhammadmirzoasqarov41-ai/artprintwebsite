@@ -16,6 +16,7 @@ import {
   getDocs,
   limit,
   Timestamp,
+  type UpdateData,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
@@ -41,11 +42,74 @@ import {
   type BusinessMember,
   type Customer,
   type EmployeeReport,
+  type PaymentMethod,
   type PosTransaction,
   type ReportStatus,
   type TransactionFormValues,
+  type TransactionType,
   type UserRole,
 } from '@/types';
+
+type NewTransactionPayload = {
+  txNumber: string;
+  businessId: string;
+  type: TransactionType;
+  status: 'confirmed';
+  amount: number;
+  date: string;
+  category: string;
+  paymentMethod: PaymentMethod;
+  toPaymentMethod?: PaymentMethod;
+  customerId?: string;
+  customerName?: string;
+  description: string;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: string;
+};
+
+type TransactionUpdateFields = {
+  type?: TransactionType;
+  amount?: number;
+  date?: string;
+  category?: string;
+  paymentMethod?: PaymentMethod;
+  toPaymentMethod?: PaymentMethod;
+  customerId?: string;
+  customerName?: string;
+  description?: string;
+  updatedAt?: string;
+  updatedByName?: string;
+};
+
+type BusinessSettingsUpdateFields = {
+  name?: string;
+  phone?: string;
+  address?: string;
+  openingCashBalance?: number;
+  openingBankBalance?: number;
+  incomeCategories?: string[];
+  expenseCategories?: string[];
+  updatedAt: string;
+};
+
+type MemberUpdateFields = {
+  displayName?: string;
+  phone?: string;
+  role?: UserRole;
+  canAddTransactions?: boolean;
+  maxExpenseAmount?: number;
+  active?: boolean;
+  mustChangePassword?: boolean;
+};
+
+type UserProfileUpdateFields = {
+  displayName?: string;
+  phone?: string;
+  role?: UserRole;
+  active?: boolean;
+  mustChangePassword?: boolean;
+};
 
 interface CreateStaffInput {
   displayName: string;
@@ -526,7 +590,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
 
       const nowIso = new Date().toISOString();
       const txNumber = generateTxNumber(new Date(values.date));
-      const payload: Record<string, unknown> = {
+      const payload: NewTransactionPayload = {
         txNumber,
         businessId,
         type: values.type,
@@ -553,7 +617,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         });
         const label = values.type === 'income' ? 'Kirim' : values.type === 'expense' ? 'Chiqim' : "O'tkazma";
         success(`${label} muvaffaqiyatli saqlandi (${txNumber}).`, 'Saqlandi');
-        return { id: ref.id, ...payload } as PosTransaction;
+        return { id: ref.id, ...payload };
       } catch (err: any) {
         error(err?.message || "Tranzaksiyani saqlab bo'lmadi.", 'Xatolik');
         return null;
@@ -569,7 +633,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
-      const updates: Record<string, unknown> = {
+      const updates: UpdateData<TransactionUpdateFields> = {
         updatedAt: new Date().toISOString(),
         updatedByName: actorName.slice(0, 120),
       };
@@ -714,7 +778,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         error("Faqat Super Admin sozlamalarni o'zgartira oladi.", "Ruxsat yo'q");
         return false;
       }
-      const payload: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+      const payload: UpdateData<BusinessSettingsUpdateFields> = { updatedAt: new Date().toISOString() };
       if (data.name !== undefined) payload.name = data.name.trim().slice(0, 120) || 'ARTPRINT';
       if (data.phone !== undefined) payload.phone = data.phone.trim().slice(0, 40);
       if (data.address !== undefined) payload.address = data.address.trim().slice(0, 240);
@@ -859,8 +923,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
-      const memberUpdates: Record<string, unknown> = {};
-      const userUpdates: Record<string, unknown> = {};
+      const memberUpdates: UpdateData<MemberUpdateFields> = {};
+      const userUpdates: UpdateData<UserProfileUpdateFields> = {};
       if (data.displayName !== undefined) {
         memberUpdates.displayName = data.displayName.trim().slice(0, 100);
         userUpdates.displayName = data.displayName.trim().slice(0, 100);
