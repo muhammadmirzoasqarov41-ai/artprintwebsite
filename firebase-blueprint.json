@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Immutable singleton marker storing the primary ARTPRINT workspace ID and primary Super Admin UID.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "primaryAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "initializedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "primaryAdminUid", "initializedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account record linking Firebase Auth UID to workspace, username, role, and account status.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["super_admin", "boss", "employee"] },
+        "active": { "type": "boolean" },
+        "mustChangePassword": { "type": "boolean" },
+        "currency": { "type": "string", "enum": ["UZS"] },
+        "profileImageBase64": { "type": "string", "maxLength": 1048487 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "role", "currency"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "ARTPRINT workspace profile, opening balances, and categories.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 240 },
+        "openingCashBalance": { "type": "integer" },
+        "openingBankBalance": { "type": "integer" },
+        "incomeCategories": { "type": "array" },
+        "expenseCategories": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "openingCashBalance", "openingBankBalance"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Authoritative RBAC membership record inside a business workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["super_admin", "boss", "employee"] },
+        "canAddTransactions": { "type": "boolean" },
+        "maxExpenseAmount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "mustChangePassword": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "canAddTransactions", "maxExpenseAmount", "active"]
+    },
+    "UsernameEntry": {
+      "title": "UsernameEntry",
+      "description": "Unique username reservation inside a business workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "EmployeeReport": {
+      "title": "EmployeeReport",
+      "description": "Daily work report submitted by employees or Boss.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "employeeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "completedWork": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "dailyTasks": { "type": "string", "maxLength": 2000 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "extraInfo": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["yangi", "korib_chiqilmoqda", "tasdiqlandi", "rad_etildi"] },
+        "reviewComment": { "type": "string", "maxLength": 1000 },
+        "rejectionReason": { "type": "string", "maxLength": 1000 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "employeeUid", "employeeName", "date", "completedWork", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only security and financial audit trail.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "boss", "employee"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "actorUid", "actorRole", "action", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Internal announcement sent by Boss or Super Admin to employees.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "target": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["super_admin", "boss"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "title", "message", "target", "senderUid", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial POS transaction stored in integer UZS.",
+      "type": "object",
+      "properties": {
+        "txNumber": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense", "transfer"] },
+        "status": { "type": "string", "enum": ["confirmed", "cancelled"] },
+        "amount": { "type": "integer" },
+        "date": { "type": "string", "format": "date-time" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentMethod": { "type": "string", "enum": ["cash", "card", "bank"] },
+        "toPaymentMethod": { "type": "string", "enum": ["cash", "card", "bank"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txNumber", "businessId", "type", "status", "amount", "date", "category", "paymentMethod", "createdByUid", "createdByName", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "ARTPRINT business customer directory entry.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "name", "createdByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/system/config": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Immutable singleton marker for ARTPRINT workspace bootstrap."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account mapping to workspace and role."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "ARTPRINT workspace profile, opening balances, and categories."
+    },
+    "/businesses/{businessId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Authoritative RBAC membership records."
+    },
+    "/businesses/{businessId}/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameEntry" },
+      "description": "Unique username reservations preventing collisions."
+    },
+    "/businesses/{businessId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Business POS transactions in integer UZS."
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Business customer directory."
+    },
+    "/businesses/{businessId}/employeeReports/{reportId}": {
+      "schema": { "$ref": "#/entities/EmployeeReport" },
+      "description": "Daily work reports submitted by employees and Boss."
+    },
+    "/businesses/{businessId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security and financial audit trail."
+    },
+    "/businesses/{businessId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Internal announcements from Boss or Super Admin."
+    }
+  }
+}

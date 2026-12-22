@@ -1,23 +1,79 @@
+import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
+import type { Analytics } from 'firebase/analytics';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import {
+  getFirestore,
+  doc,
+  getDocFromServer,
+  type Firestore,
+} from 'firebase/firestore';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
+import { getFirebaseClientConfig, hasValidMeasurementId } from '@/lib/firebaseConfig';
 
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
+const firebaseConfig = getFirebaseClientConfig();
 
-const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
-};
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId
+);
 
-// Initialize Firebase
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const auth = getAuth(app);
-const db = getFirestore(app);
-const storage = getStorage(app);
+const app: FirebaseApp = getApps().length
+  ? getApp()
+  : initializeApp(firebaseConfig);
 
-export { app, auth, db, storage };
+const auth: Auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
+// CRITICAL: Always pass firebaseConfig.firestoreDatabaseId (never rely on '(default)')
+const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const storage: FirebaseStorage = getStorage(app);
 
+let analyticsInstance: Analytics | null = null;
+let analyticsPromise: Promise<Analytics | null> | null = null;
+
+/**
+ * Optionally initializes Firebase Analytics in the browser only, when a valid
+ * GA4 measurementId is configured and firebase/analytics isSupported() returns true.
+ * Safe under Next.js SSR; App, Auth, and Firestore work normally if it returns null.
+ */
+export function initFirebaseAnalytics(): Promise<Analytics | null> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (!hasValidMeasurementId(firebaseConfig.measurementId)) {
+    return Promise.resolve(null);
+  }
+  if (analyticsPromise) {
+    return analyticsPromise;
+  }
+
+  analyticsPromise = import('firebase/analytics')
+    .then(async ({ isSupported, getAnalytics }) => {
+      const supported = await isSupported();
+      if (!supported) return null;
+      analyticsInstance = getAnalytics(app);
+      return analyticsInstance;
+    })
+    .catch(() => null);
+
+  return analyticsPromise;
+}
+
+export function getAnalyticsInstance(): Analytics | null {
+  return analyticsInstance;
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  testConnection();
+  void initFirebaseAnalytics();
+}
+
+export { app, auth, googleProvider, db, storage };

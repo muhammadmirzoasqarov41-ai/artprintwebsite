@@ -1,0 +1,608 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 32 && u.matches('^[a-z0-9._\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRole(role) {
+      return role is string && role in ['super_admin', 'boss', 'employee'];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method is string && method in ['cash', 'card', 'bank'];
+    }
+
+    function isValidReportStatus(status) {
+      return status is string && status in ['yangi', 'korib_chiqilmoqda', 'tasdiqlandi', 'rad_etildi'];
+    }
+
+    function businessPath(businessId) {
+      return /databases/$(database)/documents/businesses/$(businessId);
+    }
+
+    function memberPath(businessId, uid) {
+      return /databases/$(database)/documents/businesses/$(businessId)/members/$(uid);
+    }
+
+    function isBusinessOwner(businessId) {
+      return isSignedIn()
+        && exists(businessPath(businessId))
+        && get(businessPath(businessId)).data.ownerId == request.auth.uid;
+    }
+
+    function hasActiveMemberRecord(businessId) {
+      return isSignedIn()
+        && exists(memberPath(businessId, request.auth.uid))
+        && get(memberPath(businessId, request.auth.uid)).data.active == true;
+    }
+
+    function memberRole(businessId) {
+      return get(memberPath(businessId, request.auth.uid)).data.role;
+    }
+
+    // Backwards-compatible mapping for any legacy owner/admin record during migration
+    function isSuperAdmin(businessId) {
+      return isBusinessOwner(businessId)
+        || (hasActiveMemberRecord(businessId) && memberRole(businessId) in ['super_admin', 'admin']);
+    }
+
+    function isBoss(businessId) {
+      return hasActiveMemberRecord(businessId) && memberRole(businessId) in ['boss', 'cashier'];
+    }
+
+    function isBossOrSuperAdmin(businessId) {
+      return isSuperAdmin(businessId) || isBoss(businessId);
+    }
+
+    function isActiveMember(businessId) {
+      return isBusinessOwner(businessId) || hasActiveMemberRecord(businessId);
+    }
+
+    function isAuthorizedEmployee(businessId) {
+      return hasActiveMemberRecord(businessId)
+        && memberRole(businessId) == 'employee'
+        && get(memberPath(businessId, request.auth.uid)).data.canAddTransactions == true;
+    }
+
+    function withinExpenseLimit(businessId, amount) {
+      let maxLimit = get(memberPath(businessId, request.auth.uid)).data.maxExpenseAmount;
+      return maxLimit == 0 || amount <= maxLimit;
+    }
+
+    function canTargetMemberBeManagedByBoss(businessId, memberId) {
+      return exists(memberPath(businessId, memberId))
+        && get(memberPath(businessId, memberId)).data.role == 'employee';
+    }
+
+    // Validation helpers (Anti-Update-Gap)
+    function isValidUserProfileFields(data) {
+      return (!('businessId' in data) || isValidId(data.businessId))
+        && (!('username' in data) || isValidUsername(data.username))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('role' in data) || data.role in ['super_admin', 'boss', 'employee', 'admin', 'cashier'])
+        && (!('active' in data) || data.active is bool)
+        && (!('mustChangePassword' in data) || data.mustChangePassword is bool)
+        && (!('currency' in data) || data.currency in ['UZS'])
+        && (!('profileImageBase64' in data) || data.profileImageBase64 == null || (data.profileImageBase64 is string && data.profileImageBase64.size() <= 1048487))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
+        && (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 40));
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasAll(['name', 'ownerId', 'openingCashBalance', 'openingBankBalance'])
+        && data.keys().hasOnly([
+          'name', 'ownerId', 'phone', 'address',
+          'openingCashBalance', 'openingBankBalance',
+          'incomeCategories', 'expenseCategories',
+          'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidId(data.ownerId)
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && data.openingCashBalance is number && data.openingCashBalance >= 0
+        && data.openingBankBalance is number && data.openingBankBalance >= 0
+        && (!('incomeCategories' in data) || (data.incomeCategories is list && data.incomeCategories.size() <= 40 && (data.incomeCategories.size() == 0 || data.incomeCategories[0] is string)))
+        && (!('expenseCategories' in data) || (data.expenseCategories is list && data.expenseCategories.size() <= 40 && (data.expenseCategories.size() == 0 || data.expenseCategories[0] is string)))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'canAddTransactions', 'maxExpenseAmount', 'active'])
+        && data.keys().hasOnly([
+          'uid', 'username', 'email', 'displayName', 'phone',
+          'role', 'canAddTransactions', 'maxExpenseAmount',
+          'active', 'mustChangePassword', 'createdAt', 'lastLoginAt'
+        ])
+        && isValidId(data.uid)
+        && (!('username' in data) || isValidUsername(data.username))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && isValidRole(data.role)
+        && data.canAddTransactions is bool
+        && data.maxExpenseAmount is number && data.maxExpenseAmount >= 0
+        && data.active is bool
+        && (!('mustChangePassword' in data) || data.mustChangePassword is bool)
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
+        && (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 40));
+    }
+
+    function isValidTransaction(data, businessId) {
+      return data.keys().hasAll([
+          'txNumber', 'businessId', 'type', 'status', 'amount',
+          'date', 'category', 'paymentMethod',
+          'createdByUid', 'createdByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'txNumber', 'businessId', 'type', 'status', 'amount',
+          'date', 'category', 'paymentMethod', 'toPaymentMethod',
+          'customerId', 'customerName', 'description',
+          'createdByUid', 'createdByName', 'createdAt',
+          'updatedAt', 'updatedByName',
+          'cancelledReason', 'cancelledAt', 'cancelledByName'
+        ])
+        && data.txNumber is string && data.txNumber.size() >= 3 && data.txNumber.size() <= 32
+        && data.businessId == businessId
+        && data.type is string && data.type in ['income', 'expense', 'transfer']
+        && data.status is string && data.status in ['confirmed', 'cancelled']
+        && data.amount is number && data.amount > 0 && data.amount == int(data.amount)
+        && data.date is string && data.date.size() >= 10 && data.date.size() <= 40
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && isValidPaymentMethod(data.paymentMethod)
+        && (!('toPaymentMethod' in data) || (data.type == 'transfer' && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
+        && (data.type != 'transfer' || ('toPaymentMethod' in data && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
+        && (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128))
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 140))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 600))
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40))
+        && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
+        && (!('cancelledReason' in data) || (data.cancelledReason is string && data.cancelledReason.size() <= 300))
+        && (!('cancelledAt' in data) || (data.cancelledAt is string && data.cancelledAt.size() <= 40))
+        && (!('cancelledByName' in data) || (data.cancelledByName is string && data.cancelledByName.size() <= 120));
+    }
+
+    function isValidCustomer(data, businessId) {
+      return data.keys().hasAll(['businessId', 'name', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly(['businessId', 'name', 'phone', 'note', 'createdByUid', 'createdAt'])
+        && data.businessId == businessId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && isValidId(data.createdByUid)
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+    }
+
+    function isValidEmployeeReport(data, businessId) {
+      return data.keys().hasAll(['businessId', 'employeeUid', 'employeeName', 'date', 'completedWork', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'businessId', 'employeeUid', 'employeeName', 'date',
+          'completedWork', 'dailyTasks', 'note', 'extraInfo',
+          'status', 'reviewComment', 'rejectionReason',
+          'reviewedByUid', 'reviewedByName', 'reviewedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.businessId == businessId
+        && isValidId(data.employeeUid)
+        && data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120
+        && data.date is string && data.date.size() >= 10 && data.date.size() <= 40
+        && data.completedWork is string && data.completedWork.size() >= 1 && data.completedWork.size() <= 2000
+        && (!('dailyTasks' in data) || (data.dailyTasks is string && data.dailyTasks.size() <= 2000))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 1000))
+        && (!('extraInfo' in data) || (data.extraInfo is string && data.extraInfo.size() <= 1000))
+        && isValidReportStatus(data.status)
+        && (!('reviewComment' in data) || (data.reviewComment is string && data.reviewComment.size() <= 1000))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 1000))
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 40))
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidAuditLog(data, businessId) {
+      return data.keys().hasAll(['businessId', 'actorUid', 'actorRole', 'action', 'createdAt'])
+        && data.keys().hasOnly([
+          'businessId', 'actorUid', 'actorName', 'actorRole',
+          'action', 'targetType', 'targetId', 'metadata', 'createdAt'
+        ])
+        && data.businessId == businessId
+        && data.actorUid == request.auth.uid
+        && isValidRole(data.actorRole)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 120))
+        && (!('targetType' in data) || (data.targetType is string && data.targetType.size() <= 60))
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
+        && (!('metadata' in data) || (data.metadata is map && data.metadata.size() <= 20))
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+    }
+
+    function isValidNotification(data, businessId) {
+      return data.keys().hasAll(['businessId', 'title', 'message', 'target', 'senderUid', 'createdAt'])
+        && data.keys().hasOnly(['businessId', 'title', 'message', 'target', 'senderUid', 'senderName', 'senderRole', 'createdAt', 'expiresAt'])
+        && data.businessId == businessId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1200
+        && data.target is string && data.target.size() >= 1 && data.target.size() <= 128
+        && data.senderUid == request.auth.uid
+        && (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120))
+        && (!('senderRole' in data) || data.senderRole in ['super_admin', 'boss'])
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40));
+    }
+
+    // Immutable singleton workspace bootstrap config
+    match /system/config {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && incoming().keys().hasAll(['businessId', 'primaryAdminUid', 'initializedAt'])
+        && incoming().keys().hasOnly(['businessId', 'primaryAdminUid', 'initializedAt'])
+        && isValidId(incoming().businessId)
+        && incoming().primaryAdminUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // User profile pointers (strictly private to owner or workspace super_admin/boss; NO self role escalation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfileFields(incoming())
+        && incoming().keys().hasOnly([
+          'businessId', 'username', 'displayName', 'email', 'phone',
+          'role', 'active', 'mustChangePassword', 'currency',
+          'profileImageBase64', 'createdAt', 'lastLoginAt'
+        ])
+        && (
+          // Self-bootstrap ONLY when creating own super_admin workspace if no system/config yet
+          (isOwner(userId)
+            && incoming().businessId == userId
+            && (!exists(/databases/$(database)/documents/system/config) || get(/databases/$(database)/documents/system/config).data.primaryAdminUid == userId))
+          // OR Super Admin provisioning Boss/Employee/Super Admin
+          || isSuperAdmin(incoming().businessId)
+          // OR Boss provisioning Employee ONLY
+          || (isBoss(incoming().businessId) && incoming().role == 'employee')
+        );
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfileFields(incoming())
+        && (
+          // Users may ONLY update their own profile presentation, password flag, and lastLoginAt (NEVER role/businessId/active!)
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'username', 'profileImageBase64', 'mustChangePassword', 'lastLoginAt', 'email'
+            ]))
+          // Super Admin may manage workspace user pointers
+          || isSuperAdmin(existing().businessId)
+          // Boss may update ONLY employee user pointers (never role escalation to boss/super_admin!)
+          || (isBoss(existing().businessId)
+            && existing().role == 'employee'
+            && incoming().role == 'employee'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'active', 'mustChangePassword'
+            ]))
+        );
+      allow delete: if false;
+
+      // Legacy SpendSense transactions (read-only for seamless migration)
+      match /transactions/{transactionId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Main ARTPRINT tenant workspace
+    match /businesses/{businessId} {
+      allow get: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(businessId)
+        && isValidBusiness(incoming())
+        && incoming().ownerId == request.auth.uid
+        && businessId == request.auth.uid
+        && (!exists(/databases/$(database)/documents/system/config)
+            || get(/databases/$(database)/documents/system/config).data.primaryAdminUid == request.auth.uid);
+      // Only Super Admin may change business settings, categories, and opening balances
+      allow update: if isSignedIn()
+        && isValidId(businessId)
+        && isSuperAdmin(businessId)
+        && isValidBusiness(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'address',
+          'openingCashBalance', 'openingBankBalance',
+          'incomeCategories', 'expenseCategories', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Authoritative RBAC Members
+      match /members/{memberId} {
+        allow get: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(memberId)
+          && (isBossOrSuperAdmin(businessId) || request.auth.uid == memberId);
+        allow list: if isSignedIn() && isActiveMember(businessId);
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(memberId)
+          && isValidMember(incoming())
+          && incoming().uid == memberId
+          && (
+            // Workspace owner bootstrap
+            (isBusinessOwner(businessId) && memberId == request.auth.uid && incoming().role == 'super_admin')
+            // Super Admin can create any role
+            || isSuperAdmin(businessId)
+            // Boss can create EMPLOYEE ONLY
+            || (isBoss(businessId) && incoming().role == 'employee')
+          );
+        allow update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(memberId)
+          && isValidMember(incoming())
+          && incoming().uid == existing().uid
+          && (
+            // Primary owner Super Admin can NEVER be demoted or deactivated
+            (isSuperAdmin(businessId)
+              && (
+                memberId != get(businessPath(businessId)).data.ownerId
+                || (incoming().role == 'super_admin' && incoming().active == true)
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'username', 'email', 'phone', 'role',
+                'canAddTransactions', 'maxExpenseAmount', 'active',
+                'mustChangePassword', 'lastLoginAt'
+              ]))
+            // Boss can update ONLY employee accounts (never change role above employee, never touch super_admin/boss!)
+            || (isBoss(businessId)
+              && canTargetMemberBeManagedByBoss(businessId, memberId)
+              && incoming().role == 'employee'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'phone', 'canAddTransactions', 'maxExpenseAmount',
+                'active', 'mustChangePassword'
+              ]))
+            // Users can update ONLY their own lastLoginAt, mustChangePassword=false, username/displayName (never role/active/limits!)
+            || (request.auth.uid == memberId
+              && hasActiveMemberRecord(businessId)
+              && incoming().role == existing().role
+              && incoming().active == existing().active
+              && incoming().canAddTransactions == existing().canAddTransactions
+              && incoming().maxExpenseAmount == existing().maxExpenseAmount
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'username', 'phone', 'mustChangePassword', 'lastLoginAt'
+              ]))
+          );
+        allow delete: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(memberId)
+          && isSuperAdmin(businessId)
+          && memberId != get(businessPath(businessId)).data.ownerId;
+      }
+
+      // Unique Username Reservations inside workspace
+      match /usernames/{username} {
+        allow get: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
+        allow list: if isSignedIn() && isBossOrSuperAdmin(businessId);
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidUsername(username)
+          && incoming().keys().hasAll(['uid', 'username', 'createdAt'])
+          && incoming().keys().hasOnly(['uid', 'username', 'createdAt'])
+          && incoming().username == username
+          && isValidId(incoming().uid)
+          && (isBossOrSuperAdmin(businessId) || (isBusinessOwner(businessId) && incoming().uid == request.auth.uid));
+        allow delete: if isSignedIn()
+          && isValidId(businessId)
+          && (isSuperAdmin(businessId) || (isActiveMember(businessId) && existing().uid == request.auth.uid));
+        allow update: if false;
+      }
+
+      // Financial POS Transactions
+      match /transactions/{transactionId} {
+        allow get: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(transactionId)
+          && (
+            isBossOrSuperAdmin(businessId)
+            || (isActiveMember(businessId) && existing().createdByUid == request.auth.uid)
+          );
+        // Employees may only query their own transactions; Boss & Super Admin see all
+        allow list: if isSignedIn()
+          && (
+            isBossOrSuperAdmin(businessId)
+            || (isActiveMember(businessId) && resource.data.createdByUid == request.auth.uid)
+          );
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming(), businessId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().status == 'confirmed'
+          && (
+            isSuperAdmin(businessId)
+            || (
+              isBoss(businessId)
+              && (
+                incoming().type in ['income', 'transfer']
+                || (incoming().type == 'expense' && withinExpenseLimit(businessId, incoming().amount))
+              )
+            )
+            || (
+              isAuthorizedEmployee(businessId)
+              && incoming().type in ['income', 'expense']
+            )
+          );
+        allow update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().txNumber == existing().txNumber
+          && (
+            // Super Admin can edit and cancel/reverse any transaction
+            isSuperAdmin(businessId)
+            // Boss can edit confirmed income/expense details (cannot cancel/reverse financial audit trail)
+            || (isBoss(businessId)
+              && existing().status == 'confirmed'
+              && incoming().status == 'confirmed'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'amount', 'date', 'category', 'paymentMethod',
+                'customerId', 'customerName', 'description',
+                'updatedAt', 'updatedByName'
+              ]))
+          );
+        // Financial audit trail is immutable
+        allow delete: if false;
+      }
+
+      // Business Customers Directory (Boss & Super Admin only)
+      match /customers/{customerId} {
+        allow get, list: if isSignedIn() && isBossOrSuperAdmin(businessId);
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(customerId)
+          && isValidCustomer(incoming(), businessId)
+          && incoming().createdByUid == request.auth.uid
+          && isBossOrSuperAdmin(businessId);
+        allow update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(customerId)
+          && isBossOrSuperAdmin(businessId)
+          && isValidCustomer(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'note']);
+        allow delete: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(customerId)
+          && isSuperAdmin(businessId);
+      }
+
+      // Daily Employee Work Reports
+      match /employeeReports/{reportId} {
+        allow get: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(reportId)
+          && (
+            isBossOrSuperAdmin(businessId)
+            || (isActiveMember(businessId) && existing().employeeUid == request.auth.uid)
+          );
+        allow list: if isSignedIn()
+          && (
+            isBossOrSuperAdmin(businessId)
+            || (isActiveMember(businessId) && resource.data.employeeUid == request.auth.uid)
+          );
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(reportId)
+          && isActiveMember(businessId)
+          && isValidEmployeeReport(incoming(), businessId)
+          && incoming().employeeUid == request.auth.uid
+          && incoming().status == 'yangi';
+        allow update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(reportId)
+          && isValidEmployeeReport(incoming(), businessId)
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().businessId == existing().businessId
+          && (
+            // Boss & Super Admin can review, approve, reject, add comments
+            (isBossOrSuperAdmin(businessId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'reviewComment', 'rejectionReason',
+                'reviewedByUid', 'reviewedByName', 'reviewedAt', 'updatedAt'
+              ]))
+            // Employee can ONLY edit their own report while NOT approved
+            || (isActiveMember(businessId)
+              && existing().employeeUid == request.auth.uid
+              && existing().status != 'tasdiqlandi'
+              && incoming().status == 'yangi'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'completedWork', 'dailyTasks', 'note', 'extraInfo', 'updatedAt', 'status'
+              ]))
+          );
+        allow delete: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(reportId)
+          && isSuperAdmin(businessId);
+      }
+
+      // Append-only Audit Logs
+      match /auditLogs/{logId} {
+        allow get, list: if isSignedIn() && isSuperAdmin(businessId);
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(logId)
+          && isActiveMember(businessId)
+          && isValidAuditLog(incoming(), businessId)
+          && (
+            (isBusinessOwner(businessId) && incoming().actorRole == 'super_admin')
+            || (hasActiveMemberRecord(businessId) && incoming().actorRole == memberRole(businessId))
+          );
+        allow update, delete: if false;
+      }
+
+      // Internal Announcements / Notifications
+      match /notifications/{notificationId} {
+        allow get: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(notificationId)
+          && (
+            isBossOrSuperAdmin(businessId)
+            || (isActiveMember(businessId) && existing().target in ['all', request.auth.uid])
+          );
+        allow list: if isSignedIn()
+          && (
+            isBossOrSuperAdmin(businessId)
+            || (isActiveMember(businessId) && resource.data.target in ['all', request.auth.uid])
+          );
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(notificationId)
+          && isBossOrSuperAdmin(businessId)
+          && isValidNotification(incoming(), businessId);
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(notificationId)
+          && isBossOrSuperAdmin(businessId);
+      }
+    }
+  }
+}

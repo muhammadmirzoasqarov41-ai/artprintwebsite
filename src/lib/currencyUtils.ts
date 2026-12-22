@@ -1,63 +1,68 @@
+export const DEFAULT_CURRENCY = 'UZS' as const;
 
-export const DEFAULT_CURRENCY = 'USD';
+export type CurrencyCode = 'UZS';
 
-export const COMMON_CURRENCIES = [
-  { code: 'USD', name: 'United States Dollar' },
-  { code: 'EUR', name: 'Euro' },
-  { code: 'JPY', name: 'Japanese Yen' },
-  { code: 'GBP', name: 'British Pound Sterling' },
-  { code: 'AUD', name: 'Australian Dollar' },
-  { code: 'CAD', name: 'Canadian Dollar' },
-  { code: 'CHF', name: 'Swiss Franc' },
-  { code: 'CNY', name: 'Chinese Yuan Renminbi' },
-  { code: 'INR', name: 'Indian Rupee' },
-  { code: 'IDR', name: 'Indonesian Rupiah' },
-  { code: 'BRL', name: 'Brazilian Real' },
-  { code: 'RUB', name: 'Russian Ruble' },
-  { code: 'KRW', name: 'South Korean Won' },
-  { code: 'SGD', name: 'Singapore Dollar' },
-  { code: 'NZD', name: 'New Zealand Dollar' },
-  { code: 'MXN', name: 'Mexican Peso' },
-] as const;
-
-export type CurrencyCode = typeof COMMON_CURRENCIES[number]['code'];
-
-export function formatCurrency(
-  amount: number,
-  currencyCode: string = DEFAULT_CURRENCY,
-  locale: string = 'en-US', // This could also be made dynamic in a more advanced i18n setup
-  compact: boolean = false
-): string {
-  try {
-    // For IDR, it's common to not show decimal places for large amounts,
-    // but standard currency formatting usually includes them.
-    // Intl.NumberFormat handles this based on locale and currency norms.
-    const options: Intl.NumberFormatOptions = {
-      style: 'currency',
-      currency: currencyCode,
-      minimumFractionDigits: currencyCode === 'IDR' ? 0 : 2, // Show 0 for IDR, 2 for others
-      maximumFractionDigits: currencyCode === 'IDR' ? 0 : 2,
-    };
-    
-    if (compact) {
-      options.notation = 'compact';
-    }
-    
-    return new Intl.NumberFormat(locale, options).format(amount);
-  } catch (error) {
-    // Fallback for invalid currency code, though list should prevent this
-    console.warn(`Failed to format currency for code ${currencyCode}, falling back to USD. Error: ${error}`);
-    const fallbackOptions: Intl.NumberFormatOptions = {
-      style: 'currency',
-      currency: DEFAULT_CURRENCY,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    };
-    
-    if (compact) {
-      fallbackOptions.notation = 'compact';
-    }
-    
-    return new Intl.NumberFormat(locale, fallbackOptions).format(amount);
+/**
+ * Safely converts any input to an integer UZS value.
+ * Never returns floating-point numbers or NaN.
+ */
+export function toIntUzs(value: unknown): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.round(value) : 0;
   }
+  if (typeof value === 'string') {
+    const trimmed = value.trim().replace(/\s+/g, '');
+    if (/^-?\d+\.\d+$/.test(trimmed)) {
+      const num = parseFloat(trimmed);
+      return Number.isFinite(num) ? Math.round(num) : 0;
+    }
+    const cleaned = trimmed.replace(/[^\d\-]/g, '');
+    const parsed = parseInt(cleaned, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+/**
+ * Formats an integer UZS number with spaces as thousand separators.
+ * Example: 1500000 -> "1 500 000"
+ */
+export function formatUzsNumber(amount: number): string {
+  const intVal = toIntUzs(amount);
+  const sign = intVal < 0 ? '-' : '';
+  const digits = Math.abs(intVal).toString();
+  return sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+/**
+ * Formats an integer UZS amount with "so'm" suffix.
+ * Example: 1500000 -> "1 500 000 so'm"
+ */
+export function formatUzs(amount: number, compact: boolean = false): string {
+  const intVal = toIntUzs(amount);
+  if (compact) {
+    const abs = Math.abs(intVal);
+    const sign = intVal < 0 ? '-' : '';
+    if (abs >= 1_000_000_000) {
+      return `${sign}${(abs / 1_000_000_000).toFixed(abs >= 10_000_000_000 ? 0 : 1)} mlrd so'm`;
+    }
+    if (abs >= 1_000_000) {
+      return `${sign}${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)} mln so'm`;
+    }
+    if (abs >= 1_000) {
+      return `${sign}${Math.round(abs / 1_000)} ming so'm`;
+    }
+  }
+  return `${formatUzsNumber(intVal)} so'm`;
+}
+
+export function formatCurrency(amount: number, _currencyCode?: string, _locale?: string, compact?: boolean): string {
+  return formatUzs(amount, Boolean(compact));
+}
+
+export function formatSignedUzs(amount: number): string {
+  const intVal = toIntUzs(amount);
+  if (intVal > 0) return `+${formatUzs(intVal)}`;
+  if (intVal < 0) return formatUzs(intVal);
+  return formatUzs(0);
 }

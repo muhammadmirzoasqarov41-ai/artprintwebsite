@@ -1,4 +1,3 @@
-
 export interface ThemeColors {
   background: string;
   foreground: string;
@@ -34,223 +33,58 @@ export interface AppTheme {
 
 export const themes: AppTheme[] = [
   {
-    name: "Default",
+    name: "Artprint",
     light: {
-      background: "0 0% 98%", // #FAFAFA
-      foreground: "222.2 84% 4.9%", 
-      card: "0 0% 100%",
-      cardForeground: "222.2 84% 4.9%",
+      background: "216 25% 96%", // #F2F5F8 very light neutral gray canvas
+      foreground: "215 35% 12%", // #141D29 crisp dark navy charcoal
+      card: "0 0% 100%",         // #FFFFFF pure white cards
+      cardForeground: "215 35% 12%",
       popover: "0 0% 100%",
-      popoverForeground: "222.2 84% 4.9%",
-      primary: "120 73% 75%", // Light Green #90EE90
-      primaryForeground: "120 100% 10%", 
-      secondary: "210 40% 96.1%",
-      secondaryForeground: "222.2 84% 4.9%",
-      muted: "210 40% 96.1%",
-      mutedForeground: "224 7.1% 44.1%",
-      accent: "195 53% 79%", // Light Blue #ADD8E6
-      accentForeground: "195 100% 15%",
-      destructive: "0 84.2% 60.2%",
-      destructiveForeground: "0 0% 98%",
-      border: "214.3 31.8% 91.4%",
-      input: "214.3 31.8% 91.4%",
-      ring: "120 73% 65%",
-      chart1: "120 73% 75%",
-      chart2: "195 53% 79%",
-      chart3: "30 80% 55%",
-      chart4: "280 65% 60%",
-      chart5: "340 75% 55%",
-    },
-    dark: {
-      background: "222.2 84% 4.9%",
-      foreground: "210 40% 98%",
-      card: "222.2 84% 4.9%",
-      cardForeground: "210 40% 98%",
-      popover: "222.2 84% 4.9%",
-      popoverForeground: "210 40% 98%",
-      primary: "120 73% 75%",
-      primaryForeground: "120 100% 10%",
-      secondary: "217.2 32.6% 17.5%",
-      secondaryForeground: "210 40% 98%",
-      muted: "217.2 32.6% 17.5%",
-      mutedForeground: "215 20.2% 65.1%",
-      accent: "195 53% 79%",
-      accentForeground: "195 100% 15%",
-      destructive: "0 62.8% 30.6%",
-      destructiveForeground: "210 40% 98%",
-      border: "217.2 32.6% 17.5%",
-      input: "217.2 32.6% 17.5%",
-      ring: "120 73% 65%",
-      chart1: "120 73% 75%",
-      chart2: "195 53% 79%",
-      chart3: "30 80% 65%",
-      chart4: "280 65% 70%",
-      chart5: "340 75% 65%",
-    },
-  },
-  {
-    name: "Ocean Blue",
-    light: {
-      background: "200 70% 96%",
-      foreground: "215 40% 15%",
-      card: "200 60% 99%",
-      cardForeground: "215 40% 15%",
-      popover: "200 60% 99%",
-      popoverForeground: "215 40% 15%",
-      primary: "195 85% 40%",
-      primaryForeground: "200 100% 95%",
-      secondary: "200 50% 90%",
-      secondaryForeground: "215 40% 15%",
-      muted: "200 50% 90%",
-      mutedForeground: "210 30% 40%",
-      accent: "180 60% 45%",
-      accentForeground: "180 100% 95%",
-      destructive: "0 80% 55%",
-      destructiveForeground: "0 0% 98%",
-      border: "200 40% 85%",
-      input: "200 40% 88%",
-      ring: "195 85% 50%",
-      chart1: "195 85% 40%", // primary
-      chart2: "180 60% 45%", // accent
-      chart3: "210 70% 50%", // another blue
-      chart4: "170 50% 55%", // a lighter teal/cyan
-      chart5: "230 60% 60%", // a muted purple/blue
-    },
-    dark: {
-      background: "215 40% 10%",
-      foreground: "200 70% 90%",
-      card: "215 40% 12%",
-      cardForeground: "200 70% 90%",
-      popover: "215 40% 12%",
-      popoverForeground: "200 70% 90%",
-      primary: "195 75% 55%",
-      primaryForeground: "200 100% 10%",
-      secondary: "210 30% 20%",
-      secondaryForeground: "200 70% 90%",
-      muted: "210 30% 20%",
-      mutedForeground: "200 50% 70%",
-      accent: "180 50% 50%",
-      accentForeground: "180 100% 10%",
-      destructive: "0 70% 45%",
-      destructiveForeground: "0 0% 98%",
-      border: "210 30% 25%",
-      input: "210 30% 22%",
-      ring: "195 75% 45%",
-      chart1: "195 75% 55%",
-      chart2: "180 50% 50%",
-      chart3: "210 70% 60%",
-      chart4: "170 50% 65%",
-      chart5: "230 60% 70%",
-    },
-  },
-  {
-    name: "Midnight Gold",
-    light: {
-      background: "0 0% 98%",
-      foreground: "0 0% 10%",
-      card: "0 0% 100%",
-      cardForeground: "0 0% 10%",
-      popover: "0 0% 100%",
-      popoverForeground: "0 0% 10%",
-      primary: "46 77% 52%", // Golden Pitch #D4AF37
+      popoverForeground: "215 35% 12%",
+      primary: "214 54% 25%",    // #1E3A5F ARTPRINT deep business navy
       primaryForeground: "0 0% 100%",
-      secondary: "45 70% 45%",
-      secondaryForeground: "0 0% 100%",
-      muted: "0 0% 95%",
-      mutedForeground: "0 0% 45%",
-      accent: "46 77% 52%",
-      accentForeground: "0 0% 100%",
-      destructive: "0 75% 50%",
-      destructiveForeground: "0 0% 98%",
-      border: "0 0% 90%",
-      input: "0 0% 90%",
-      ring: "46 77% 52%",
-      chart1: "46 77% 52%", // Golden
-      chart2: "36 80% 45%", // Amber
-      chart3: "26 75% 50%", // Orange-gold
-      chart4: "16 70% 55%", // Light bronze
-      chart5: "56 65% 45%", // Yellow-gold
+      secondary: "214 28% 93%",  // #E8EDF3
+      secondaryForeground: "215 35% 18%",
+      muted: "214 25% 94%",      // #ECF0F4
+      mutedForeground: "215 16% 45%", // #607085
+      accent: "214 28% 93%",
+      accentForeground: "215 35% 15%",
+      destructive: "0 72% 51%",  // #DC2626 expense red
+      destructiveForeground: "0 0% 100%",
+      border: "214 22% 88%",     // #D9E1EA subtle hairline border
+      input: "214 22% 85%",
+      ring: "214 54% 25%",
+      chart1: "160 84% 39%",     // #10B981 income green
+      chart2: "0 72% 51%",       // #DC2626 expense red
+      chart3: "214 54% 35%",     // #295084 navy
+      chart4: "217 91% 60%",     // #3B82F6 transfer blue
+      chart5: "38 92% 50%",      // #F59E0B amber
     },
     dark: {
-      background: "0 0% 7%", // Dark #121212
-      foreground: "0 0% 95%",
-      card: "0 0% 10%",
-      cardForeground: "0 0% 95%",
-      popover: "0 0% 10%",
-      popoverForeground: "0 0% 95%",
-      primary: "46 77% 52%", // Golden Pitch #D4AF37
-      primaryForeground: "0 0% 10%",
-      secondary: "45 70% 45%",
-      secondaryForeground: "0 0% 10%",
-      muted: "0 0% 15%",
-      mutedForeground: "0 0% 65%",
-      accent: "46 77% 52%",
-      accentForeground: "0 0% 10%",
-      destructive: "0 65% 40%",
-      destructiveForeground: "0 0% 98%",
-      border: "0 0% 20%",
-      input: "0 0% 15%",
-      ring: "46 77% 52%",
-      chart1: "46 77% 52%", // Golden
-      chart2: "36 80% 45%", // Amber
-      chart3: "26 75% 50%", // Orange-gold
-      chart4: "16 70% 55%", // Light bronze
-      chart5: "56 65% 45%", // Yellow-gold
-    },
-  },
-  {
-    name: "Sunset Orange",
-    light: {
-      background: "36 100% 97%", // Cream #FFF9F0
-      foreground: "15 80% 20%",
-      card: "36 100% 99%",
-      cardForeground: "15 80% 20%",
-      popover: "36 100% 99%",
-      popoverForeground: "15 80% 20%",
-      primary: "14 100% 60%", // Power Orange #FF6B35
-      primaryForeground: "0 0% 100%",
-      secondary: "24 90% 55%",
-      secondaryForeground: "0 0% 100%",
-      muted: "36 50% 94%",
-      mutedForeground: "15 30% 40%",
-      accent: "14 100% 60%",
-      accentForeground: "0 0% 100%",
-      destructive: "0 75% 50%",
-      destructiveForeground: "0 0% 98%",
-      border: "36 30% 90%",
-      input: "36 30% 90%",
-      ring: "14 100% 60%",
-      chart1: "14 100% 60%", // Orange
-      chart2: "24 90% 55%", // Orange-yellow
-      chart3: "4 85% 60%", // Red-orange
-      chart4: "34 80% 55%", // Yellow-orange
-      chart5: "44 75% 50%", // Yellow
-    },
-    dark: {
-      background: "15 80% 10%",
-      foreground: "36 30% 90%",
-      card: "15 80% 12%",
-      cardForeground: "36 30% 90%",
-      popover: "15 80% 12%",
-      popoverForeground: "36 30% 90%",
-      primary: "14 100% 60%", // Power Orange #FF6B35
-      primaryForeground: "0 0% 10%",
-      secondary: "24 90% 55%",
-      secondaryForeground: "0 0% 10%",
-      muted: "15 30% 18%",
-      mutedForeground: "36 20% 70%",
-      accent: "14 100% 60%",
-      accentForeground: "0 0% 10%",
-      destructive: "0 65% 40%",
-      destructiveForeground: "0 0% 98%",
-      border: "15 30% 20%",
-      input: "15 30% 18%",
-      ring: "14 100% 60%",
-      chart1: "14 100% 60%", // Orange
-      chart2: "24 90% 55%", // Orange-yellow
-      chart3: "4 85% 60%", // Red-orange
-      chart4: "34 80% 55%", // Yellow-orange
-      chart5: "44 75% 50%", // Yellow
+      background: "218 32% 9%",
+      foreground: "210 25% 95%",
+      card: "218 28% 12%",
+      cardForeground: "210 25% 95%",
+      popover: "218 28% 12%",
+      popoverForeground: "210 25% 95%",
+      primary: "212 65% 58%",
+      primaryForeground: "218 35% 9%",
+      secondary: "217 24% 18%",
+      secondaryForeground: "210 25% 92%",
+      muted: "217 24% 17%",
+      mutedForeground: "215 18% 66%",
+      accent: "217 24% 18%",
+      accentForeground: "210 25% 95%",
+      destructive: "0 72% 55%",
+      destructiveForeground: "0 0% 100%",
+      border: "217 22% 22%",
+      input: "217 22% 22%",
+      ring: "212 65% 58%",
+      chart1: "160 72% 48%",
+      chart2: "0 80% 60%",
+      chart3: "212 65% 58%",
+      chart4: "217 90% 65%",
+      chart5: "38 92% 55%",
     },
   },
 ];

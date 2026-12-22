@@ -1,164 +1,137 @@
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    /* Enhanced Light Theme with Rich Visuals */
-    --background: 210 50% 98%; /* Slightly blue tinted background */
-    --foreground: 222.2 84% 4.9%; 
+    --background: 216 25% 96%;
+    --foreground: 215 35% 12%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 215 35% 12%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 215 35% 12%;
 
-    --primary: 220 70% 50%; /* Rich blue primary */
-    --primary-foreground: 210 40% 98%;
-    
-    --secondary: 280 60% 60%; /* Purple secondary */
-    --secondary-foreground: 210 40% 98%;
+    --primary: 214 54% 25%;
+    --primary-foreground: 0 0% 100%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 224 7.1% 44.1%;
+    --secondary: 214 28% 93%;
+    --secondary-foreground: 215 35% 18%;
 
-    --accent: 30 80% 55%; /* Warm orange accent */
-    --accent-foreground: 210 40% 98%;
+    --muted: 214 25% 94%;
+    --muted-foreground: 215 16% 45%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
+    --accent: 214 28% 93%;
+    --accent-foreground: 215 35% 15%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 220 70% 50%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
 
-    /* Vibrant chart colors */
-    --chart-1: 220 70% 50%; /* Blue */
-    --chart-2: 280 60% 60%; /* Purple */
-    --chart-3: 30 80% 55%;  /* Orange */
-    --chart-4: 160 70% 45%; /* Teal */
-    --chart-5: 340 75% 55%; /* Pink */
-    
-    --radius: 0.75rem; /* Slightly larger radius */
+    --border: 214 22% 88%;
+    --input: 214 22% 85%;
+    --ring: 214 54% 25%;
+
+    --chart-1: 160 84% 39%;
+    --chart-2: 0 72% 51%;
+    --chart-3: 214 54% 35%;
+    --chart-4: 217 91% 60%;
+    --chart-5: 38 92% 50%;
+
+    --radius: 0.625rem;
   }
 
-  /* Enhanced Dark Theme with Rich Visuals */
   .dark {
-    --background: 222.2 47% 11%; /* Rich dark background */
-    --foreground: 210 40% 98%;
+    --background: 218 32% 9%;
+    --foreground: 210 25% 95%;
 
-    --card: 222.2 47% 14%; /* Slightly lighter than background */
-    --card-foreground: 210 40% 98%;
+    --card: 218 28% 12%;
+    --card-foreground: 210 25% 95%;
 
-    --popover: 222.2 47% 11%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 218 28% 12%;
+    --popover-foreground: 210 25% 95%;
 
-    --primary: 220 70% 50%; /* Rich blue primary */
-    --primary-foreground: 210 40% 98%;
-    
-    --secondary: 280 60% 60%; /* Purple secondary */
-    --secondary-foreground: 210 40% 98%;
+    --primary: 212 65% 58%;
+    --primary-foreground: 218 35% 9%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --secondary: 217 24% 18%;
+    --secondary-foreground: 210 25% 92%;
 
-    --accent: 30 80% 55%; /* Warm orange accent */
-    --accent-foreground: 210 40% 98%;
+    --muted: 217 24% 17%;
+    --muted-foreground: 215 18% 66%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
+    --accent: 217 24% 18%;
+    --accent-foreground: 210 25% 95%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 220 70% 50%;
+    --destructive: 0 72% 55%;
+    --destructive-foreground: 0 0% 100%;
 
-    /* Vibrant chart colors for dark mode */
-    --chart-1: 220 70% 50%; /* Blue */
-    --chart-2: 280 60% 60%; /* Purple */
-    --chart-3: 30 80% 55%;  /* Orange */
-    --chart-4: 160 70% 45%; /* Teal */
-    --chart-5: 340 75% 55%; /* Pink */
+    --border: 217 22% 22%;
+    --input: 217 22% 22%;
+    --ring: 212 65% 58%;
+
+    --chart-1: 160 72% 48%;
+    --chart-2: 0 80% 60%;
+    --chart-3: 212 65% 58%;
+    --chart-4: 217 90% 65%;
+    --chart-5: 38 92% 55%;
   }
-}
 
-@layer base {
   * {
     @apply border-border;
   }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-body antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 }
 
-/* Custom utility classes for rich visuals */
-@layer components {
-  /* Card styling */
-  .card-gradient {
-    @apply bg-gradient-to-br from-card to-card/90 dark:from-card dark:to-card/70;
+/* Crisp printable layouts (Thermal 80mm receipt & A4 report) */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
   }
-  
-  .card-hover {
-    @apply transition-all duration-300 hover:shadow-xl hover:-translate-y-1;
-  }
-  
-  .card-rich {
-    @apply card-gradient shadow-lg rounded-lg border border-border/50 card-hover;
-  }
-  
-  /* Background gradients */
-  .bg-gradient-primary {
-    @apply bg-gradient-to-br from-background to-muted/30 dark:from-background dark:to-background/60;
-  }
-  
-  .bg-gradient-subtle {
-    @apply bg-gradient-to-br from-background via-background to-muted/50 dark:from-background dark:via-background/95 dark:to-muted/20;
-  }
-  
-  .bg-gradient-vibrant {
-    @apply bg-gradient-to-br from-background via-primary/5 to-secondary/5 dark:from-background dark:via-primary/10 dark:to-secondary/10;
-  }
-  
-  .bg-gradient-accent {
-    @apply bg-gradient-to-br from-background via-background to-accent/10 dark:from-background dark:via-background/95 dark:to-accent/10;
-  }
-  
-  /* Special effects */
-  .glass-effect {
-    @apply bg-white/80 dark:bg-black/50 backdrop-blur-sm;
-  }
-  
-  .tab-active {
-    @apply relative text-primary font-semibold after:absolute after:bottom-0 after:left-0 after:w-full after:h-0.5 after:bg-gradient-to-r after:from-primary after:to-secondary;
-  }
-  
-  /* Animations */
-  .animate-fade-in {
-    animation: fadeIn 0.5s ease-in-out;
-  }
-  
-  .animate-slide-up {
-    animation: slideUp 0.5s ease-out;
-  }
-  
-  .animate-pulse-subtle {
-    animation: pulseSlow 3s infinite;
-  }
-}
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+  .no-print {
+    display: none !important;
+  }
 
-@keyframes slideUp {
-  from { transform: translateY(20px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
+  body.print-receipt-mode * {
+    visibility: hidden !important;
+  }
 
-@keyframes pulseSlow {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.8; }
+  body.print-receipt-mode #artprint-receipt-root,
+  body.print-receipt-mode #artprint-receipt-root * {
+    visibility: visible !important;
+  }
+
+  body.print-receipt-mode #artprint-receipt-root {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.print-receipt-mode #artprint-receipt-root.thermal-mode {
+    width: 78mm !important;
+    margin: 0 auto !important;
+    padding: 4mm !important;
+  }
+
+  body.print-report-mode .print-report-area {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
 }
