@@ -26,7 +26,7 @@ import {
   HelpCircle,
   Clock,
 } from 'lucide-react';
-import { CatLoader } from '@/components/pos/CatLoader';
+import { ArtprintLoadingScreen, CatLoader } from '@/components/pos/CatLoader';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePosData } from '@/contexts/PosDataContext';
 import { ArtprintLogo } from '@/components/pos/ArtprintLogo';
@@ -295,9 +295,10 @@ export function AppShell({
 
   if (!authReady || loading || !user || !businessId) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <CatLoader size="lg" label="Yuklanmoqda..." />
-      </div>
+      <ArtprintLoadingScreen
+        label="Yuklanmoqda"
+        sublabel="Kabinet ma'lumotlari tayyorlanmoqda"
+      />
     );
   }
 

@@ -964,7 +964,9 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
               ? 'user_activated'
               : data.role && data.role !== target.role
                 ? 'role_changed'
-                : 'user_updated';
+                : data.mustChangePassword === true && Object.keys(data).length === 1
+                  ? 'password_change_required'
+                  : 'user_updated';
         await writeAuditLog(actionName, 'user', memberId, {
           newRole: data.role || target.role,
           active: data.active ?? target.active,

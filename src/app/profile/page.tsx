@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { CatLoader } from '@/components/pos/CatLoader';
+import { ArtprintLoadingScreen } from '@/components/pos/CatLoader';
 
 export default function ProfileRedirectPage() {
   const router = useRouter();
@@ -11,8 +11,9 @@ export default function ProfileRedirectPage() {
   }, [router]);
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background">
-      <CatLoader size="lg" label="Yuklanmoqda..." />
-    </div>
+    <ArtprintLoadingScreen
+      label="Yuklanmoqda"
+      sublabel="Sozlamalar sahifasiga yo'naltirilmoqda"
+    />
   );
 }

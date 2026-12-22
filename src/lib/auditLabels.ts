@@ -2,6 +2,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   login: 'Tizimga kirdi',
   logout: 'Tizimdan chiqdi',
   password_changed: "Parol o'zgartirildi",
+  password_change_required: 'Parol almashtirish talab qilindi',
+  password_reset_sent: 'Parol tiklash havolasi yuborildi',
   username_changed: "Login o'zgartirildi",
   user_created: 'Foydalanuvchi yaratildi',
   user_updated: 'Foydalanuvchi yangilandi',

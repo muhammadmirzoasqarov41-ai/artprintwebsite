@@ -87,6 +87,50 @@
   }
 }
 
+/* Creative ARTPRINT CMYK printer loading animations */
+@keyframes ap-printhead {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(36px); }
+}
+
+@keyframes ap-paper-roll {
+  0%, 12% { transform: translateY(8px); opacity: 0.9; }
+  45%, 78% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(8px); opacity: 0.9; }
+}
+
+@keyframes ap-ink-sweep {
+  0%, 15% { transform: scaleX(0); opacity: 0.35; }
+  45%, 80% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(0); opacity: 0.35; }
+}
+
+@keyframes ap-cmyk-bar {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+@keyframes ap-dot-wave {
+  0%, 80%, 100% { transform: translateY(0) scale(0.85); opacity: 0.45; }
+  40% { transform: translateY(-5px) scale(1.1); opacity: 1; }
+}
+
+@keyframes ap-led-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+@keyframes ap-fade-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-anim {
+    animation: none !important;
+  }
+}
+
 /* Crisp printable layouts (Thermal 80mm receipt & A4 report) */
 @media print {
   body {

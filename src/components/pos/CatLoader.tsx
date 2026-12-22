@@ -8,178 +8,241 @@ type CatLoaderSize = 'xs' | 'sm' | 'md' | 'lg';
 interface CatLoaderProps {
   size?: CatLoaderSize;
   label?: string;
+  sublabel?: string;
   className?: string;
 }
 
-const SIZE_CLASSES: Record<CatLoaderSize, string> = {
-  xs: 'h-4 w-4',
-  sm: 'h-7 w-7',
-  md: 'h-12 w-12',
-  lg: 'h-20 w-20',
-};
-
 /**
- * Spinning cute cat chasing its tail loader for ARTPRINT.
+ * Creative ARTPRINT CMYK mini print-press loader used across buttons, panels, and full screens.
+ * Keeps the CatLoader export name for seamless drop-in compatibility everywhere in the app.
  */
-export function CatLoader({ size = 'md', label, className }: CatLoaderProps) {
-  const iconClass = SIZE_CLASSES[size];
-
+export function CatLoader({ size = 'md', label, sublabel, className }: CatLoaderProps) {
   if (size === 'xs') {
-    const maskId = 'cat-loader-xs-eyes';
     return (
-      <svg
-        viewBox="0 0 48 48"
-        fill="none"
-        aria-label={label || 'Yuklanmoqda'}
+      <span
         role="status"
-        className={cn(iconClass, 'animate-[spin_1.2s_linear_infinite] shrink-0', className)}
+        aria-label={label || 'Yuklanmoqda'}
+        className={cn('relative inline-flex h-4 w-4 shrink-0 items-center justify-center', className)}
       >
-        <defs>
-          <mask id={maskId}>
-            <rect width="48" height="48" fill="white" />
-            <circle cx="20.7" cy="25" r="1.6" fill="black" />
-            <circle cx="27.3" cy="25" r="1.6" fill="black" />
-          </mask>
-        </defs>
-        <circle
-          cx="24"
-          cy="24"
-          r="20"
-          stroke="currentColor"
-          strokeOpacity="0.25"
-          strokeWidth="3.5"
-        />
-        <path
-          d="M24 4a20 20 0 0 1 18.5 12.4"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-        />
-        <g mask={`url(#${maskId})`} fill="currentColor">
-          <path d="M15 26c0-5 3.6-8.5 9-8.5s9 3.5 9 8.5c0 4.5-3.6 7.5-9 7.5s-9-3-9-7.5Z" />
-          <path d="M16 20l-2-7 6 3.2Z" />
-          <path d="M32 20l2-7-6 3.2Z" />
-        </g>
-      </svg>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          className="h-4 w-4 animate-spin ap-anim"
+          aria-hidden="true"
+        >
+          <circle
+            cx="12"
+            cy="12"
+            r="9"
+            stroke="currentColor"
+            strokeOpacity="0.22"
+            strokeWidth="2.8"
+          />
+          <path
+            d="M12 3a9 9 0 0 1 9 9"
+            stroke="currentColor"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+          />
+          <path
+            d="M21 12a9 9 0 0 1-3.2 6.9"
+            stroke="#06B6D4"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
     );
   }
+
+  if (size === 'sm') {
+    const dots = [
+      { color: 'bg-cyan-500', delay: '0ms' },
+      { color: 'bg-pink-500', delay: '120ms' },
+      { color: 'bg-amber-400', delay: '240ms' },
+      { color: 'bg-slate-800 dark:bg-slate-200', delay: '360ms' },
+    ];
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={label || 'Yuklanmoqda'}
+        className={cn('inline-flex flex-col items-center justify-center gap-2 select-none', className)}
+      >
+        <div className="flex items-center gap-1.5 h-5">
+          {dots.map((d, idx) => (
+            <span
+              key={idx}
+              className={cn('h-2.5 w-2.5 rounded-full ap-anim', d.color)}
+              style={{
+                animation: `ap-dot-wave 1.1s ease-in-out infinite`,
+                animationDelay: d.delay,
+              }}
+            />
+          ))}
+        </div>
+        {label && (
+          <span className="text-[11px] font-medium text-muted-foreground tracking-wide">
+            {label}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  const isLarge = size === 'lg';
 
   return (
     <div
       role="status"
       aria-live="polite"
       aria-label={label || 'Yuklanmoqda'}
-      className={cn('inline-flex flex-col items-center justify-center gap-2.5 select-none', className)}
+      className={cn('inline-flex flex-col items-center justify-center select-none', isLarge ? 'gap-4' : 'gap-2.5', className)}
     >
-      <div className={cn('relative flex items-center justify-center', iconClass)}>
-        {/* Spinning track + curled tail */}
-        <svg
-          viewBox="0 0 100 100"
-          fill="none"
-          className="h-full w-full animate-[spin_1.6s_linear_infinite]"
+      {/* Creative Mini Print-Press Animation */}
+      <div className={cn('relative flex flex-col items-center', isLarge ? 'scale-110' : 'scale-90')}>
+        {/* Subtle CMYK glow behind printer */}
+        <div
           aria-hidden="true"
-        >
-          {/* Subtle circular track */}
-          <circle
-            cx="50"
-            cy="50"
-            r="43"
-            className="stroke-primary/15"
-            strokeWidth="4"
-          />
-          {/* Accent progress arc */}
-          <path
-            d="M50 7 A43 43 0 0 1 91 37"
-            className="stroke-emerald-500"
-            strokeWidth="4.5"
-            strokeLinecap="round"
-          />
-          {/* Tail curling around the cat */}
-          <path
-            d="M71 72 C84 58 84 36 70 24 C63 18 55 17 48 20"
-            stroke="#1E3A5F"
-            strokeWidth="9"
-            strokeLinecap="round"
-          />
-          <path
-            d="M71 72 C84 58 84 36 70 24 C63 18 55 17 48 20"
-            stroke="#F59E0B"
-            strokeWidth="6"
-            strokeLinecap="round"
-          />
-          {/* Tail tip white */}
-          <circle cx="48" cy="20" r="3" fill="#FFFBEB" />
+          className="absolute -inset-3 rounded-full bg-gradient-to-tr from-cyan-400/20 via-pink-400/15 to-amber-400/20 blur-xl ap-anim animate-pulse"
+        />
 
-          {/* Cat body curled inside */}
-          <ellipse cx="47" cy="59" rx="22" ry="17" fill="#F59E0B" stroke="#1E3A5F" strokeWidth="2.5" />
-          {/* Tummy spot */}
-          <ellipse cx="50" cy="64" rx="11" ry="7" fill="#FEF3C7" />
-          {/* Little tabby stripes on back */}
-          <path d="M31 53 C35 55 37 58 37 61" stroke="#D97706" strokeWidth="2.5" strokeLinecap="round" />
-          <path d="M36 47 C40 50 42 53 42 56" stroke="#D97706" strokeWidth="2.5" strokeLinecap="round" />
+        {/* Printer Chassis */}
+        <div className="relative z-10 w-[86px]">
+          {/* Paper Feed Backplate */}
+          <div className="mx-auto h-3.5 w-14 rounded-t-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-100 shadow-inner flex items-end justify-center overflow-hidden">
+            <div className="w-10 h-1.5 rounded-t-sm bg-slate-200/80 mb-0.5" />
+          </div>
 
-          {/* Cute paws */}
-          <ellipse cx="60" cy="68" rx="6" ry="4.5" fill="#FFFBEB" stroke="#1E3A5F" strokeWidth="2" />
-          <ellipse cx="40" cy="72" rx="5.5" ry="4" fill="#FFFBEB" stroke="#1E3A5F" strokeWidth="2" />
+          {/* Printer Body */}
+          <div className="relative h-10 w-full rounded-xl bg-slate-900 dark:bg-slate-800 border border-slate-700/80 shadow-lg px-2.5 flex flex-col justify-between py-2">
+            {/* Top indicator row */}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 ap-anim" style={{ animation: 'ap-led-pulse 1.2s ease-in-out infinite 0ms' }} />
+                <span className="h-1.5 w-1.5 rounded-full bg-pink-400 ap-anim" style={{ animation: 'ap-led-pulse 1.2s ease-in-out infinite 200ms' }} />
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400 ap-anim" style={{ animation: 'ap-led-pulse 1.2s ease-in-out infinite 400ms' }} />
+              </div>
+              <span className="text-[7px] font-bold tracking-[0.18em] text-slate-300">
+                PRO
+              </span>
+            </div>
 
-          {/* Cat head */}
-          <g transform="translate(0, -1)">
-            {/* Left ear */}
-            <path
-              d="M27 38 L24 22 L39 30 Z"
-              fill="#F59E0B"
-              stroke="#1E3A5F"
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-            />
-            <path d="M29 35 L27.5 26.5 L35.5 31 Z" fill="#FDA4AF" />
-            {/* Right ear */}
-            <path
-              d="M46 28 L57 18 L59 35 Z"
-              fill="#F59E0B"
-              stroke="#1E3A5F"
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-            />
-            <path d="M49 29 L55.2 22.8 L56.5 32.2 Z" fill="#FDA4AF" />
+            {/* Gliding Printhead Track */}
+            <div className="relative h-2.5 w-full rounded-full bg-slate-950/90 border border-slate-700/60 overflow-hidden px-0.5 flex items-center">
+              <div
+                className="h-1.5 w-6 rounded-full bg-gradient-to-r from-cyan-400 via-pink-500 to-amber-400 shadow-sm ap-anim"
+                style={{ animation: 'ap-printhead 1.45s cubic-bezier(0.45, 0, 0.55, 1) infinite' }}
+              />
+            </div>
+          </div>
 
-            {/* Face */}
-            <circle cx="43" cy="40" r="15.5" fill="#F59E0B" stroke="#1E3A5F" strokeWidth="2.5" />
-            {/* Forehead tabby stripes */}
-            <path d="M43 26.5 V31" stroke="#B45309" strokeWidth="2" strokeLinecap="round" />
-            <path d="M38.5 27.5 L40 31.2" stroke="#B45309" strokeWidth="1.8" strokeLinecap="round" />
-            <path d="M47.5 27.5 L46 31.2" stroke="#B45309" strokeWidth="1.8" strokeLinecap="round" />
-
-            {/* Happy eyes */}
-            <circle cx="37.5" cy="39.5" r="2.2" fill="#0F172A" />
-            <circle cx="38.2" cy="38.8" r="0.8" fill="#FFFFFF" />
-            <circle cx="48.5" cy="39.5" r="2.2" fill="#0F172A" />
-            <circle cx="49.2" cy="38.8" r="0.8" fill="#FFFFFF" />
-
-            {/* Rosy cheeks */}
-            <ellipse cx="33.5" cy="43.5" rx="2.6" ry="1.5" fill="#FDA4AF" fillOpacity="0.85" />
-            <ellipse cx="52.5" cy="43.5" rx="2.6" ry="1.5" fill="#FDA4AF" fillOpacity="0.85" />
-
-            {/* Nose & mouth */}
-            <path d="M41.3 42.3 L44.7 42.3 L43 44.3 Z" fill="#FB7185" />
-            <path
-              d="M43 44.3 C42 46.2 39.8 46.3 39.2 44.8 M43 44.3 C44 46.2 46.2 46.3 46.8 44.8"
-              stroke="#1E3A5F"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
-
-            {/* Whiskers */}
-            <path d="M30 41 L24 39.5 M30 43.5 L24 44.5" stroke="#1E3A5F" strokeWidth="1.3" strokeLinecap="round" />
-            <path d="M56 41 L62 39.5 M56 43.5 L62 44.5" stroke="#1E3A5F" strokeWidth="1.3" strokeLinecap="round" />
-          </g>
-        </svg>
+          {/* Printed Sheet Emerging Below */}
+          <div className="relative z-20 mx-auto -mt-1.5 w-14 overflow-hidden">
+            <div
+              className="rounded-b-md border border-t-0 border-slate-200 dark:border-slate-300 bg-white shadow-md px-2 py-2 space-y-1.5 ap-anim"
+              style={{ animation: 'ap-paper-roll 1.85s ease-in-out infinite' }}
+            >
+              <div
+                className="h-1 rounded-full bg-cyan-500 origin-left ap-anim"
+                style={{ animation: 'ap-ink-sweep 1.85s ease-in-out infinite 0ms' }}
+              />
+              <div
+                className="h-1 w-4/5 rounded-full bg-pink-500 origin-left ap-anim"
+                style={{ animation: 'ap-ink-sweep 1.85s ease-in-out infinite 140ms' }}
+              />
+              <div
+                className="h-1 w-full rounded-full bg-amber-400 origin-left ap-anim"
+                style={{ animation: 'ap-ink-sweep 1.85s ease-in-out infinite 280ms' }}
+              />
+              <div
+                className="h-1 w-3/5 rounded-full bg-slate-800 origin-left ap-anim"
+                style={{ animation: 'ap-ink-sweep 1.85s ease-in-out infinite 420ms' }}
+              />
+            </div>
+          </div>
+        </div>
       </div>
-      {label && (
-        <span className="text-xs font-medium text-muted-foreground tracking-wide">
-          {label}
-        </span>
-      )}
+
+      {/* Brand Wordmark + Progress Bar + Label */}
+      <div className="flex flex-col items-center gap-2">
+        {isLarge && (
+          <div className="text-sm font-extrabold tracking-[0.26em] text-foreground">
+            ART<span className="text-primary">PRINT</span>
+          </div>
+        )}
+
+        {isLarge && (
+          <div className="relative h-1.5 w-40 overflow-hidden rounded-full bg-muted border border-border/60">
+            <div
+              className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-cyan-500 via-pink-500 to-amber-400 ap-anim"
+              style={{ animation: 'ap-cmyk-bar 1.35s ease-in-out infinite' }}
+            />
+          </div>
+        )}
+
+        {label && (
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground tracking-wide">
+            <span>{label}</span>
+            <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+              <span
+                className="h-1 w-1 rounded-full bg-cyan-500 ap-anim"
+                style={{ animation: 'ap-dot-wave 1.1s ease-in-out infinite 0ms' }}
+              />
+              <span
+                className="h-1 w-1 rounded-full bg-pink-500 ap-anim"
+                style={{ animation: 'ap-dot-wave 1.1s ease-in-out infinite 150ms' }}
+              />
+              <span
+                className="h-1 w-1 rounded-full bg-amber-400 ap-anim"
+                style={{ animation: 'ap-dot-wave 1.1s ease-in-out infinite 300ms' }}
+              />
+            </span>
+          </div>
+        )}
+
+        {sublabel && (
+          <p className="text-[11px] text-muted-foreground/80 text-center max-w-[240px]">
+            {sublabel}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Full-screen cohesive loading surface for route transitions and authentication gates.
+ */
+export function ArtprintLoadingScreen({
+  label = 'Yuklanmoqda',
+  sublabel,
+}: {
+  label?: string;
+  sublabel?: string;
+}) {
+  return (
+    <div className="relative min-h-screen overflow-hidden bg-background flex items-center justify-center px-4">
+      {/* Subtle ambient CMYK washes */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -top-24 -left-24 h-72 w-72 rounded-full bg-cyan-400/10 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -bottom-24 -right-24 h-72 w-72 rounded-full bg-amber-400/10 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-80 w-80 rounded-full bg-pink-400/5 blur-3xl"
+      />
+
+      <div
+        className="relative z-10 rounded-2xl border border-border/70 bg-card/85 backdrop-blur-md shadow-xl px-10 py-9"
+        style={{ animation: 'ap-fade-in 220ms ease-out both' }}
+      >
+        <CatLoader size="lg" label={label} sublabel={sublabel} />
+      </div>
     </div>
   );
 }

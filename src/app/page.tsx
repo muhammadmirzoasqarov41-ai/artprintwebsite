@@ -23,7 +23,7 @@ import {
   History,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { CatLoader } from '@/components/pos/CatLoader';
+import { ArtprintLoadingScreen, CatLoader } from '@/components/pos/CatLoader';
 import { AppShell } from '@/components/pos/AppShell';
 import type { OverviewChartPoint } from '@/components/pos/OverviewChart';
 import { getAuditActionLabel } from '@/lib/auditLabels';
@@ -211,9 +211,10 @@ export default function DashboardPage() {
 
   if (!authReady || authLoading || (!user && dataLoading)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <CatLoader size="lg" label="Yuklanmoqda..." />
-      </div>
+      <ArtprintLoadingScreen
+        label="Yuklanmoqda"
+        sublabel="Boshqaruv paneli yuklanmoqda"
+      />
     );
   }
 
