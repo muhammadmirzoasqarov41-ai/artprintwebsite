@@ -50,6 +50,21 @@ import {
   type UserRole,
 } from '@/types';
 
+function getErrorCode(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return undefined;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string' && err.message) {
+    return err.message;
+  }
+  return fallback;
+}
+
 type NewTransactionPayload = {
   txNumber: string;
   businessId: string;
@@ -618,8 +633,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         const label = values.type === 'income' ? 'Kirim' : values.type === 'expense' ? 'Chiqim' : "O'tkazma";
         success(`${label} muvaffaqiyatli saqlandi (${txNumber}).`, 'Saqlandi');
         return { id: ref.id, ...payload };
-      } catch (err: any) {
-        error(err?.message || "Tranzaksiyani saqlab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Tranzaksiyani saqlab bo'lmadi."), 'Xatolik');
         return null;
       }
     },
@@ -661,8 +676,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         });
         success("Tranzaksiya yangilandi va balanslar qayta hisoblandi.", 'Yangilandi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Tranzaksiyani yangilab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Tranzaksiyani yangilab bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -686,8 +701,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         void writeAuditLog('transaction_cancelled', 'transaction', txId, { reason: cleanReason });
         success("Tranzaksiya bekor qilindi. Balans va foyda qayta hisoblandi.", 'Bekor qilindi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Bekor qilib bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Bekor qilib bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -715,8 +730,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('customer_created', 'customer', ref.id, { name: cleanName });
         success(`${cleanName} mijozlar bazasiga qo'shildi.`, 'Saqlandi');
         return { id: ref.id, ...payload };
-      } catch (err: any) {
-        error(err?.message || "Mijozni qo'shib bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Mijozni qo'shib bo'lmadi."), 'Xatolik');
         return null;
       }
     },
@@ -735,8 +750,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('customer_updated', 'customer', id, { name: data.name.trim() });
         success("Mijoz ma'lumotlari yangilandi.", 'Yangilandi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Mijozni yangilab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Mijozni yangilab bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -751,8 +766,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('customer_deleted', 'customer', id);
         success("Mijoz o'chirildi.", "O'chirildi");
         return true;
-      } catch (err: any) {
-        error(err?.message || "Mijozni o'chirib bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Mijozni o'chirib bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -796,8 +811,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('settings_updated', 'business', businessId);
         success('Korxona sozlamalari saqlandi.', 'Saqlandi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Sozlamalarni saqlab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Sozlamalarni saqlab bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -884,11 +899,11 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         });
         success(`${input.displayName} (${cleanUsername}) muvaffaqiyatli yaratildi.`, 'Saqlandi');
         return true;
-      } catch (err: any) {
+      } catch (err: unknown) {
         error(
-          err?.code === 'auth/email-already-in-use'
+          getErrorCode(err) === 'auth/email-already-in-use'
             ? 'Bu foydalanuvchi nomi allaqachon band.'
-            : err?.message || "Xodim yaratib bo'lmadi.",
+            : getErrorMessage(err, "Xodim yaratib bo'lmadi."),
           'Xatolik'
         );
         return false;
@@ -973,8 +988,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         });
         success("Foydalanuvchi ma'lumotlari yangilandi.", 'Yangilandi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Yangilab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Yangilab bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -1000,8 +1015,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         });
         success("Xodim o'chirildi.", "O'chirildi");
         return true;
-      } catch (err: any) {
-        error(err?.message || "O'chirib bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "O'chirib bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -1038,8 +1053,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('report_submitted', 'report', ref.id, { date: data.date });
         success('Kunlik hisobot muvaffaqiyatli yuborildi.', 'Yuborildi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Hisobotni yuborib bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Hisobotni yuborib bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -1064,8 +1079,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('report_updated', 'report', reportId);
         success('Hisobot yangilandi.', 'Yangilandi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Hisobotni tahrirlab bo'lmadi (tasdiqlangan bo'lishi mumkin).", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Hisobotni tahrirlab bo'lmadi (tasdiqlangan bo'lishi mumkin)."), 'Xatolik');
         return false;
       }
     },
@@ -1106,8 +1121,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           'Saqlandi'
         );
         return true;
-      } catch (err: any) {
-        error(err?.message || "Hisobotni baholab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Hisobotni baholab bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -1139,8 +1154,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         await writeAuditLog('announcement_sent', 'notification', ref.id, { target: data.target || 'all' });
         success("Xabar yuborildi (xodimlarga 4 soat davomida ko'rinadi).", 'Yuborildi');
         return true;
-      } catch (err: any) {
-        error(err?.message || "Bildirishnomani yuborib bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Bildirishnomani yuborib bo'lmadi."), 'Xatolik');
         return false;
       }
     },
@@ -1181,8 +1196,8 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       await writeAuditLog('legacy_imported', 'business', businessId, { count: imported });
       success(`${imported} ta eski yozuv ARTPRINT tizimiga ko'chirildi.`, 'Import yakunlandi');
       return imported;
-    } catch (err: any) {
-      error(err?.message || "Eski yozuvlarni ko'chirib bo'lmadi.", 'Xatolik');
+    } catch (err: unknown) {
+      error(getErrorMessage(err, "Eski yozuvlarni ko'chirib bo'lmadi."), 'Xatolik');
       return 0;
     }
   }, [user, businessId, perms.isSuperAdmin, actorName, writeAuditLog, success, error]);

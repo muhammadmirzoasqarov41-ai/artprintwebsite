@@ -162,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const isPrimaryAdmin =
           Boolean(sysData?.primaryAdminUid && currentUser.uid === sysData.primaryAdminUid);
 
-        let resolvedBusinessId =
+        const resolvedBusinessId =
           (userData && typeof userData.businessId === 'string' && userData.businessId) ||
           (sysData && typeof sysData.businessId === 'string' && sysData.businessId) ||
           currentUser.uid;
@@ -177,7 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           username;
 
         let phone = (userData && typeof userData.phone === 'string' && userData.phone) || '';
-        let profileImg: string | null =
+        const profileImg: string | null =
           (userData && typeof userData.profileImageBase64 === 'string'
             ? userData.profileImageBase64
             : null) ||

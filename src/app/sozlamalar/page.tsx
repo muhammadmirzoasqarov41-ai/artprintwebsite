@@ -22,6 +22,21 @@ import { isValidPassword, mapAuthErrorUz } from '@/lib/authUtils';
 
 const MAX_IMAGE_BYTES = 700_000;
 
+function getErrorCode(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return undefined;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string' && err.message) {
+    return err.message;
+  }
+  return fallback;
+}
+
 export default function SettingsPage() {
   const { user, businessId, userPreferences, setUser, setUserPreferences, role, changeOwnPassword, changeOwnUsername } = useAuth();
   const {
@@ -97,8 +112,8 @@ export default function SettingsPage() {
       setUser({ ...user, displayName: cleanName });
       setUserPreferences((prev) => (prev ? { ...prev, displayName: cleanName } : prev));
       success("Shaxsiy profil saqlandi.", 'Saqlandi');
-    } catch (err: any) {
-      error(err?.message || "Profilni saqlab bo'lmadi.", 'Xatolik');
+    } catch (err: unknown) {
+      error(getErrorMessage(err, "Profilni saqlab bo'lmadi."), 'Xatolik');
     } finally {
       setProfileSaving(false);
     }
@@ -124,8 +139,8 @@ export default function SettingsPage() {
         await setDoc(doc(db, 'users', user.uid), { profileImageBase64: uri }, { merge: true });
         setUserPreferences((prev) => (prev ? { ...prev, profileImageBase64: uri } : prev));
         success("Profil rasmi yangilandi.", 'Saqlandi');
-      } catch (err: any) {
-        error(err?.message || "Rasmni saqlab bo'lmadi.", 'Xatolik');
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Rasmni saqlab bo'lmadi."), 'Xatolik');
       } finally {
         setAvatarLoading(false);
       }
@@ -154,8 +169,9 @@ export default function SettingsPage() {
       setNextPw('');
       setConfirmPw('');
       success('Parolingiz muvaffaqiyatli yangilandi.', 'Saqlandi');
-    } catch (err: any) {
-      error(err?.code ? mapAuthErrorUz(err.code) : err?.message || "Parolni yangilab bo'lmadi.", 'Xatolik');
+    } catch (err: unknown) {
+      const code = getErrorCode(err);
+      error(code ? mapAuthErrorUz(code) : getErrorMessage(err, "Parolni yangilab bo'lmadi."), 'Xatolik');
     } finally {
       setPwSaving(false);
     }
@@ -172,8 +188,9 @@ export default function SettingsPage() {
       await changeOwnUsername(usernamePw, newUsername);
       setUsernamePw('');
       success('Foydalanuvchi nomi (Login) muvaffaqiyatli yangilandi.', 'Saqlandi');
-    } catch (err: any) {
-      error(err?.code ? mapAuthErrorUz(err.code) : err?.message || "Loginni yangilab bo'lmadi.", 'Xatolik');
+    } catch (err: unknown) {
+      const code = getErrorCode(err);
+      error(code ? mapAuthErrorUz(code) : getErrorMessage(err, "Loginni yangilab bo'lmadi."), 'Xatolik');
     } finally {
       setUsernameSaving(false);
     }

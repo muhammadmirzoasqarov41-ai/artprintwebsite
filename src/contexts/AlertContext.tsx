@@ -2,7 +2,6 @@
 
 import React, { createContext, useContext } from 'react';
 import { useToast } from '@/hooks/use-toast';
-import { AlertCircle, CheckCircle, Info, XCircle } from 'lucide-react';
 
 type AlertType = 'success' | 'error' | 'info' | 'warning';
 
@@ -20,13 +19,6 @@ export function AlertProvider({ children }: { children: React.ReactNode }) {
   const { toast } = useToast();
 
   const showAlert = (message: string, type: AlertType = 'info', title?: string) => {
-    const icons = {
-      success: <CheckCircle className="h-5 w-5 text-green-500" />,
-      error: <XCircle className="h-5 w-5 text-red-500" />,
-      warning: <AlertCircle className="h-5 w-5 text-yellow-500" />,
-      info: <Info className="h-5 w-5 text-blue-500" />
-    };
-
     const defaultTitles = {
       success: 'Success',
       error: 'Error',

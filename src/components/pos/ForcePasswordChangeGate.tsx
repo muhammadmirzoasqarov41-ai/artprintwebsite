@@ -44,8 +44,18 @@ export function ForcePasswordChangeGate() {
     setSaving(true);
     try {
       await changeOwnPassword(currentPassword, newPassword);
-    } catch (err: any) {
-      setErrorMsg(err?.code ? mapAuthErrorUz(err.code) : err?.message || "Parolni yangilab bo'lmadi.");
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+          ? err.code
+          : undefined;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string'
+            ? err.message
+            : undefined;
+      setErrorMsg(code ? mapAuthErrorUz(code) : message || "Parolni yangilab bo'lmadi.");
     } finally {
       setSaving(false);
     }

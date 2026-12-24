@@ -9,13 +9,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   compress: true,
   productionBrowserSourceMaps: false,
-  serverExternalPackages: [
-    'genkit',
-    '@genkit-ai/googleai',
-    '@genkit-ai/core',
-    '@genkit-ai/next',
-    '@opentelemetry/sdk-node',
-  ],
+  serverExternalPackages: ['firebase-admin'],
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],
   },

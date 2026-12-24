@@ -31,12 +31,127 @@
       },
       "required": ["businessId", "role", "currency"]
     },
+    "PlatformUser": {
+      "title": "PlatformUser",
+      "description": "Server-managed platform administrator record strictly separated from tenant business roles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["platform_super_admin", "platform_support"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "blocked"] },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mfaEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "status", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "BusinessMembership": {
+      "title": "BusinessMembership",
+      "description": "Global authoritative membership index linking a user UID to a single business tenant and role.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["business_owner", "business_admin", "business_employee"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "blocked"] },
+        "canAddTransactions": { "type": "boolean" },
+        "maxExpenseAmount": { "type": "integer" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mustChangePassword": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "uid", "role", "status", "canAddTransactions", "maxExpenseAmount", "displayName", "mustChangePassword", "createdAt", "updatedAt"]
+    },
+    "BusinessModule": {
+      "title": "BusinessModule",
+      "description": "Per-business module enable/disable state. Disabling hides UI and blocks API writes without deleting data.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "moduleKey": { "type": "string", "enum": ["dashboard", "income", "expenses", "transactions", "customers", "reports", "employee_reports", "users", "settings", "audit"] },
+        "enabled": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "moduleKey", "enabled", "updatedByUid", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Server-managed business SaaS subscription record (integer UZS, minimum 100,000 UZS/month).",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthlyPriceUzs": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending_activation", "active", "past_due", "suspended", "cancelled"] },
+        "currentPeriodStart": { "type": "string", "format": "date-time" },
+        "currentPeriodEnd": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "planId", "monthlyPriceUzs", "status", "currentPeriodStart", "currentPeriodEnd", "createdAt", "updatedAt"]
+    },
+    "SubscriptionPayment": {
+      "title": "SubscriptionPayment",
+      "description": "Immutable server-recorded manual subscription payment entry in integer UZS.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subscriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amountUzs": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["manual_cash", "manual_bank", "manual_card"] },
+        "reference": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "subscriptionId", "amountUzs", "paymentMethod", "recordedByUid", "paidAt", "createdAt"]
+    },
+    "SupportAccessGrant": {
+      "title": "SupportAccessGrant",
+      "description": "Time-limited, owner-authorized, audited grant allowing platform_support to read one tenant's financial records.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supportUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedByOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "supportUid", "grantedByOwnerUid", "reason", "status", "expiresAt", "createdAt"]
+    },
+    "PlatformAuditLog": {
+      "title": "PlatformAuditLog",
+      "description": "Immutable server-written platform-level audit log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["platform_super_admin", "platform_support"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorRole", "action", "targetType", "targetId", "createdAt"]
+    },
     "Business": {
       "title": "Business",
-      "description": "ARTPRINT workspace profile, opening balances, and categories.",
+      "description": "ARTPRINT / AnjurXKassa tenant workspace profile, status, modules, opening balances, and categories.",
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "suspended", "blocked", "pending_setup"] },
+        "selectedModules": { "type": "array" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "phone": { "type": "string", "maxLength": 40 },
         "address": { "type": "string", "maxLength": 240 },
@@ -48,6 +163,55 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "ownerId", "openingCashBalance", "openingBankBalance"]
+    },
+    "RegisterClosing": {
+      "title": "RegisterClosing",
+      "description": "Immutable persisted end-of-day cash/bank register closing snapshot in integer UZS.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "closingDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "openingCashBalance": { "type": "integer" },
+        "openingBankBalance": { "type": "integer" },
+        "expectedCashBalance": { "type": "integer" },
+        "expectedBankBalance": { "type": "integer" },
+        "countedCashBalance": { "type": "integer" },
+        "countedBankBalance": { "type": "integer" },
+        "cashVariance": { "type": "integer" },
+        "bankVariance": { "type": "integer" },
+        "transactionCount": { "type": "integer" },
+        "closedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "closedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["closed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "closingDate", "openingCashBalance", "openingBankBalance", "expectedCashBalance", "expectedBankBalance", "countedCashBalance", "countedBankBalance", "cashVariance", "bankVariance", "transactionCount", "closedByUid", "closedByName", "status", "createdAt"]
+    },
+    "TransactionCounter": {
+      "title": "TransactionCounter",
+      "description": "Per-business, per-day monotonic sequence counter for unique transaction numbering.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "pattern": "^\\d{6}$" },
+        "lastSequence": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "dateKey", "lastSequence", "updatedAt"]
+    },
+    "IdempotencyKey": {
+      "title": "IdempotencyKey",
+      "description": "Immutable idempotency guard preventing duplicate financial transaction writes.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "businessId", "transactionId", "actorUid", "createdAt"]
     },
     "Member": {
       "title": "Member",
@@ -180,13 +344,53 @@
       "schema": { "$ref": "#/entities/SystemConfig" },
       "description": "Immutable singleton marker for ARTPRINT workspace bootstrap."
     },
+    "/platformUsers/{uid}": {
+      "schema": { "$ref": "#/entities/PlatformUser" },
+      "description": "Server-managed platform administrator records (deny client writes)."
+    },
+    "/businessMemberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/BusinessMembership" },
+      "description": "Global authoritative membership records linking UID to tenant businessId."
+    },
+    "/subscriptions/{businessId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Server-managed subscription records (minimum 100,000 UZS/month, deny client writes)."
+    },
+    "/subscriptionPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPayment" },
+      "description": "Immutable server-recorded manual subscription payments (deny client writes)."
+    },
+    "/supportAccessGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/SupportAccessGrant" },
+      "description": "Owner-issued, time-limited, audited support access grants for tenant finance."
+    },
+    "/platformAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PlatformAuditLog" },
+      "description": "Immutable platform-level audit trail (deny client writes)."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user account mapping to workspace and role."
     },
     "/businesses/{businessId}": {
       "schema": { "$ref": "#/entities/Business" },
-      "description": "ARTPRINT workspace profile, opening balances, and categories."
+      "description": "Tenant workspace profile, status, modules, opening balances, and categories."
+    },
+    "/businesses/{businessId}/modules/{moduleKey}": {
+      "schema": { "$ref": "#/entities/BusinessModule" },
+      "description": "Per-business module toggle state (disabling preserves data)."
+    },
+    "/businesses/{businessId}/registerClosings/{closingId}": {
+      "schema": { "$ref": "#/entities/RegisterClosing" },
+      "description": "Immutable persisted end-of-day register closings."
+    },
+    "/businesses/{businessId}/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/TransactionCounter" },
+      "description": "Per-business monotonic sequence counter for unique txNumber generation."
+    },
+    "/businesses/{businessId}/idempotencyKeys/{key}": {
+      "schema": { "$ref": "#/entities/IdempotencyKey" },
+      "description": "Immutable idempotency keys preventing duplicate financial transactions."
     },
     "/businesses/{businessId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/Member" },

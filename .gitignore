@@ -39,7 +39,11 @@ next-env.d.ts
 
 .genkit/*
 .env*
+!.env.example
+*service-account*.json
+*adminsdk*.json
 
 # firebase
 firebase-debug.log
 firestore-debug.log
+firebase-emulator-data/

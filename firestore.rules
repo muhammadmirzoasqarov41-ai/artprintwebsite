@@ -1,5 +1,8 @@
 rules_version = '2';
 
+// AnjurXKassa / ARTPRINT — Phase 1 Hardened Multi-Tenant Firestore Security Rules
+// DO NOT DEPLOY TO PRODUCTION AUTOMATICALLY. Review and run emulator tests first.
+
 service cloud.firestore {
   match /databases/{database}/documents {
     // Global default-deny safety net
@@ -24,6 +27,10 @@ service cloud.firestore {
       return u is string && u.size() >= 3 && u.size() <= 32 && u.matches('^[a-z0-9._\\-]+$');
     }
 
+    function isValidSlug(s) {
+      return s is string && s.size() >= 3 && s.size() <= 64 && s.matches('^[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])?$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -34,6 +41,14 @@ service cloud.firestore {
 
     function isValidRole(role) {
       return role is string && role in ['super_admin', 'boss', 'employee'];
+    }
+
+    function isValidModuleKey(key) {
+      return key is string && key in [
+        'dashboard', 'income', 'expenses', 'transactions',
+        'customers', 'reports', 'employee_reports',
+        'users', 'settings', 'audit'
+      ];
     }
 
     function isValidPaymentMethod(method) {
@@ -52,6 +67,34 @@ service cloud.firestore {
       return /databases/$(database)/documents/businesses/$(businessId)/members/$(uid);
     }
 
+    function platformUserPath(uid) {
+      return /databases/$(database)/documents/platformUsers/$(uid);
+    }
+
+    // Platform RBAC (NEVER derived from client claims or writable from clients)
+    function isActivePlatformUser() {
+      return isSignedIn()
+        && exists(platformUserPath(request.auth.uid))
+        && get(platformUserPath(request.auth.uid)).data.status == 'active';
+    }
+
+    function isPlatformSuperAdmin() {
+      return isActivePlatformUser()
+        && get(platformUserPath(request.auth.uid)).data.role == 'platform_super_admin';
+    }
+
+    function isPlatformSupport() {
+      return isActivePlatformUser()
+        && get(platformUserPath(request.auth.uid)).data.role == 'platform_support';
+    }
+
+    // Business lifecycle status check (missing legacy status defaults to active for ArtPrint compat)
+    function isBusinessOperational(businessId) {
+      return exists(businessPath(businessId))
+        && (!('status' in get(businessPath(businessId)).data)
+            || get(businessPath(businessId)).data.status == 'active');
+    }
+
     function isBusinessOwner(businessId) {
       return isSignedIn()
         && exists(businessPath(businessId))
@@ -68,7 +111,7 @@ service cloud.firestore {
       return get(memberPath(businessId, request.auth.uid)).data.role;
     }
 
-    // Backwards-compatible mapping for any legacy owner/admin record during migration
+    // Backwards-compatible mapping for legacy ArtPrint owner/admin/boss records
     function isSuperAdmin(businessId) {
       return isBusinessOwner(businessId)
         || (hasActiveMemberRecord(businessId) && memberRole(businessId) in ['super_admin', 'admin']);
@@ -102,6 +145,13 @@ service cloud.firestore {
         && get(memberPath(businessId, memberId)).data.role == 'employee';
     }
 
+    function isModuleEnabled(businessId, moduleKey) {
+      let modPath = /databases/$(database)/documents/businesses/$(businessId)/modules/$(moduleKey);
+      return moduleKey in ['dashboard', 'settings']
+        || !exists(modPath)
+        || get(modPath).data.enabled == true;
+    }
+
     // Validation helpers (Anti-Update-Gap)
     function isValidUserProfileFields(data) {
       return (!('businessId' in data) || isValidId(data.businessId))
@@ -121,12 +171,15 @@ service cloud.firestore {
     function isValidBusiness(data) {
       return data.keys().hasAll(['name', 'ownerId', 'openingCashBalance', 'openingBankBalance'])
         && data.keys().hasOnly([
-          'name', 'ownerId', 'phone', 'address',
+          'name', 'slug', 'status', 'selectedModules', 'ownerId', 'phone', 'address',
           'openingCashBalance', 'openingBankBalance',
           'incomeCategories', 'expenseCategories',
           'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('slug' in data) || isValidSlug(data.slug))
+        && (!('status' in data) || data.status in ['active', 'suspended', 'blocked', 'pending_setup'])
+        && (!('selectedModules' in data) || (data.selectedModules is list && data.selectedModules.size() >= 1 && data.selectedModules.size() <= 10 && data.selectedModules[0] is string))
         && isValidId(data.ownerId)
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
@@ -136,6 +189,91 @@ service cloud.firestore {
         && (!('expenseCategories' in data) || (data.expenseCategories is list && data.expenseCategories.size() <= 40 && (data.expenseCategories.size() == 0 || data.expenseCategories[0] is string)))
         && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidBusinessModule(data, businessId, moduleKey) {
+      return data.keys().hasAll(['businessId', 'moduleKey', 'enabled', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'moduleKey', 'enabled', 'updatedByUid', 'updatedAt'])
+        && data.businessId == businessId
+        && data.moduleKey == moduleKey
+        && isValidModuleKey(data.moduleKey)
+        && data.enabled is bool
+        && (!(moduleKey in ['dashboard', 'settings']) || data.enabled == true)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSupportAccessGrant(data) {
+      return data.keys().hasAll(['businessId', 'supportUid', 'grantedByOwnerUid', 'reason', 'status', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['businessId', 'supportUid', 'grantedByOwnerUid', 'reason', 'status', 'expiresAt', 'createdAt', 'revokedAt'])
+        && isValidId(data.businessId)
+        && isValidId(data.supportUid)
+        && isValidId(data.grantedByOwnerUid)
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 500
+        && data.status in ['active', 'revoked']
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp
+        && (!('revokedAt' in data) || data.revokedAt is timestamp);
+    }
+
+    function isValidRegisterClosing(data, businessId) {
+      return data.keys().hasAll([
+          'businessId', 'closingDate',
+          'openingCashBalance', 'openingBankBalance',
+          'expectedCashBalance', 'expectedBankBalance',
+          'countedCashBalance', 'countedBankBalance',
+          'cashVariance', 'bankVariance',
+          'transactionCount', 'closedByUid', 'closedByName',
+          'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'businessId', 'closingDate',
+          'openingCashBalance', 'openingBankBalance',
+          'expectedCashBalance', 'expectedBankBalance',
+          'countedCashBalance', 'countedBankBalance',
+          'cashVariance', 'bankVariance',
+          'transactionCount', 'closedByUid', 'closedByName',
+          'notes', 'status', 'createdAt'
+        ])
+        && data.businessId == businessId
+        && data.closingDate is string && data.closingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.openingCashBalance is int && data.openingCashBalance >= 0
+        && data.openingBankBalance is int && data.openingBankBalance >= 0
+        && data.expectedCashBalance is int
+        && data.expectedBankBalance is int
+        && data.countedCashBalance is int && data.countedCashBalance >= 0
+        && data.countedBankBalance is int && data.countedBankBalance >= 0
+        && data.cashVariance is int && data.cashVariance == (data.countedCashBalance - data.expectedCashBalance)
+        && data.bankVariance is int && data.bankVariance == (data.countedBankBalance - data.expectedBankBalance)
+        && data.transactionCount is int && data.transactionCount >= 0
+        && data.closedByUid == request.auth.uid
+        && data.closedByName is string && data.closedByName.size() >= 1 && data.closedByName.size() <= 120
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && data.status == 'closed'
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidTransactionCounter(data, businessId) {
+      return data.keys().hasAll(['businessId', 'dateKey', 'lastSequence', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'dateKey', 'lastSequence', 'updatedAt'])
+        && data.businessId == businessId
+        && data.dateKey is string && data.dateKey.matches('^\\d{6}$')
+        && data.lastSequence is int && data.lastSequence >= 1
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidIdempotencyKey(data, businessId, key) {
+      return data.keys().hasAll(['key', 'businessId', 'transactionId', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly(['key', 'businessId', 'transactionId', 'actorUid', 'createdAt'])
+        && data.key == key
+        && data.businessId == businessId
+        && isValidId(data.transactionId)
+        && data.actorUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
     }
 
     function isValidMember(data) {
@@ -265,6 +403,103 @@ service cloud.firestore {
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40));
     }
 
+    // -------------------------------------------------------------------------
+    // AnjurXKassa Phase 1 — Platform Collections (strict server-managed writes)
+    // -------------------------------------------------------------------------
+
+    // Platform administrator accounts — NEVER writable from clients
+    match /platformUsers/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isPlatformSuperAdmin());
+      allow list: if isPlatformSuperAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Global tenant membership index — strictly scoped; clients cannot elevate privileges
+    match /businessMemberships/{membershipId} {
+      allow get: if isSignedIn()
+        && isValidId(membershipId)
+        && (
+          existing().uid == request.auth.uid
+          || isBossOrSuperAdmin(existing().businessId)
+          || isPlatformSuperAdmin()
+        );
+      allow list: if isSignedIn()
+        && (
+          resource.data.uid == request.auth.uid
+          || isBossOrSuperAdmin(resource.data.businessId)
+          || isPlatformSuperAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    // Subscriptions (minimum 100,000 UZS/month) — NEVER writable from clients
+    match /subscriptions/{businessId} {
+      allow get: if isSignedIn()
+        && isValidId(businessId)
+        && (isBossOrSuperAdmin(businessId) || isPlatformSuperAdmin() || isPlatformSupport());
+      allow list: if isPlatformSuperAdmin() || isPlatformSupport();
+      allow create, update, delete: if false;
+    }
+
+    // Manual subscription payment records — immutable & NEVER writable from clients
+    match /subscriptionPayments/{paymentId} {
+      allow get: if isSignedIn()
+        && isValidId(paymentId)
+        && (isBusinessOwner(existing().businessId) || isPlatformSuperAdmin());
+      allow list: if isSignedIn()
+        && (isBusinessOwner(resource.data.businessId) || isPlatformSuperAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // Platform audit logs — immutable & NEVER writable from clients
+    match /platformAuditLogs/{logId} {
+      allow get, list: if isPlatformSuperAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Explicit, time-limited, audited support access grants issued ONLY by the business owner
+    match /supportAccessGrants/{grantId} {
+      allow get: if isSignedIn()
+        && isValidId(grantId)
+        && (
+          isBusinessOwner(existing().businessId)
+          || isPlatformSuperAdmin()
+          || (isPlatformSupport() && existing().supportUid == request.auth.uid)
+        );
+      allow list: if isSignedIn()
+        && (
+          isBusinessOwner(resource.data.businessId)
+          || isPlatformSuperAdmin()
+          || (isPlatformSupport() && resource.data.supportUid == request.auth.uid)
+        );
+      allow create: if isSignedIn()
+        && isValidId(grantId)
+        && isValidSupportAccessGrant(incoming())
+        && isBusinessOwner(incoming().businessId)
+        && incoming().grantedByOwnerUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time;
+      allow update: if isSignedIn()
+        && isValidId(grantId)
+        && isValidSupportAccessGrant(incoming())
+        && isBusinessOwner(existing().businessId)
+        && existing().status == 'active'
+        && incoming().status == 'revoked'
+        && incoming().businessId == existing().businessId
+        && incoming().supportUid == existing().supportUid
+        && incoming().grantedByOwnerUid == existing().grantedByOwnerUid
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().revokedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt']);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Existing ARTPRINT Workspace Rules (preserved & hardened)
+    // -------------------------------------------------------------------------
+
     // Immutable singleton workspace bootstrap config
     match /system/config {
       allow get: if isSignedIn();
@@ -277,7 +512,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // User profile pointers (strictly private to owner or workspace super_admin/boss; NO self role escalation)
+    // User profile pointers (strictly private to owner; NO self role/business/active escalation)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -327,29 +562,104 @@ service cloud.firestore {
       }
     }
 
-    // Main ARTPRINT tenant workspace
+    // Tenant Business Workspace
     match /businesses/{businessId} {
-      allow get: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
-      allow list: if false;
+      allow get: if isSignedIn()
+        && isValidId(businessId)
+        && (isActiveMember(businessId) || isPlatformSuperAdmin() || isPlatformSupport());
+      allow list: if isPlatformSuperAdmin() || isPlatformSupport();
       allow create: if isSignedIn()
         && isValidId(businessId)
         && isValidBusiness(incoming())
         && incoming().ownerId == request.auth.uid
         && businessId == request.auth.uid
+        && (!('status' in incoming()) || incoming().status == 'active')
         && (!exists(/databases/$(database)/documents/system/config)
             || get(/databases/$(database)/documents/system/config).data.primaryAdminUid == request.auth.uid);
-      // Only Super Admin may change business settings, categories, and opening balances
+      // Only Business Owner / Super Admin may change business settings, categories, and opening balances (NEVER status!)
       allow update: if isSignedIn()
         && isValidId(businessId)
         && isSuperAdmin(businessId)
+        && isBusinessOperational(businessId)
         && isValidBusiness(incoming())
         && incoming().ownerId == existing().ownerId
+        && (!('status' in incoming()) || incoming().status == existing().status)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'phone', 'address',
+          'name', 'phone', 'address', 'selectedModules',
           'openingCashBalance', 'openingBankBalance',
           'incomeCategories', 'expenseCategories', 'updatedAt'
         ]);
       allow delete: if false;
+
+      // Per-business module toggle state (disabling preserves existing data)
+      match /modules/{moduleKey} {
+        allow get, list: if isSignedIn() && isActiveMember(businessId);
+        allow create, update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidModuleKey(moduleKey)
+          && isSuperAdmin(businessId)
+          && isBusinessOperational(businessId)
+          && isValidBusinessModule(incoming(), businessId, moduleKey);
+        allow delete: if false;
+      }
+
+      // Immutable persisted end-of-day register closings
+      match /registerClosings/{closingId} {
+        allow get, list: if isSignedIn()
+          && isBossOrSuperAdmin(businessId)
+          && isBusinessOperational(businessId);
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(closingId)
+          && isBossOrSuperAdmin(businessId)
+          && isBusinessOperational(businessId)
+          && isValidRegisterClosing(incoming(), businessId);
+        allow update, delete: if false;
+      }
+
+      // Per-business monotonic sequence counters for unique txNumber generation
+      match /counters/{counterId} {
+        allow get: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(counterId)
+          && isActiveMember(businessId)
+          && isBusinessOperational(businessId);
+        allow list: if false;
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(counterId)
+          && isActiveMember(businessId)
+          && isBusinessOperational(businessId)
+          && isValidTransactionCounter(incoming(), businessId)
+          && incoming().lastSequence == 1;
+        allow update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(counterId)
+          && isActiveMember(businessId)
+          && isBusinessOperational(businessId)
+          && isValidTransactionCounter(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().dateKey == existing().dateKey
+          && incoming().lastSequence == existing().lastSequence + 1;
+        allow delete: if false;
+      }
+
+      // Immutable idempotency keys preventing duplicate financial transactions
+      match /idempotencyKeys/{key} {
+        allow get: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(key)
+          && isActiveMember(businessId)
+          && isBusinessOperational(businessId);
+        allow list: if false;
+        allow create: if isSignedIn()
+          && isValidId(businessId)
+          && isValidId(key)
+          && isActiveMember(businessId)
+          && isBusinessOperational(businessId)
+          && isValidIdempotencyKey(incoming(), businessId, key);
+        allow update, delete: if false;
+      }
 
       // Authoritative RBAC Members
       match /members/{memberId} {
@@ -367,9 +677,9 @@ service cloud.firestore {
             // Workspace owner bootstrap
             (isBusinessOwner(businessId) && memberId == request.auth.uid && incoming().role == 'super_admin')
             // Super Admin can create any role
-            || isSuperAdmin(businessId)
+            || (isSuperAdmin(businessId) && isBusinessOperational(businessId))
             // Boss can create EMPLOYEE ONLY
-            || (isBoss(businessId) && incoming().role == 'employee')
+            || (isBoss(businessId) && isBusinessOperational(businessId) && incoming().role == 'employee')
           );
         allow update: if isSignedIn()
           && isValidId(businessId)
@@ -379,6 +689,7 @@ service cloud.firestore {
           && (
             // Primary owner Super Admin can NEVER be demoted or deactivated
             (isSuperAdmin(businessId)
+              && isBusinessOperational(businessId)
               && (
                 memberId != get(businessPath(businessId)).data.ownerId
                 || (incoming().role == 'super_admin' && incoming().active == true)
@@ -390,13 +701,14 @@ service cloud.firestore {
               ]))
             // Boss can update ONLY employee accounts (never change role above employee, never touch super_admin/boss!)
             || (isBoss(businessId)
+              && isBusinessOperational(businessId)
               && canTargetMemberBeManagedByBoss(businessId, memberId)
               && incoming().role == 'employee'
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'phone', 'canAddTransactions', 'maxExpenseAmount',
                 'active', 'mustChangePassword'
               ]))
-            // Users can update ONLY their own lastLoginAt, mustChangePassword=false, username/displayName (never role/active/limits!)
+            // Users can update ONLY their own lastLoginAt, mustChangePassword, username/displayName (never role/active/limits!)
             || (request.auth.uid == memberId
               && hasActiveMemberRecord(businessId)
               && incoming().role == existing().role
@@ -411,6 +723,7 @@ service cloud.firestore {
           && isValidId(businessId)
           && isValidId(memberId)
           && isSuperAdmin(businessId)
+          && isBusinessOperational(businessId)
           && memberId != get(businessPath(businessId)).data.ownerId;
       }
 
@@ -432,7 +745,7 @@ service cloud.firestore {
         allow update: if false;
       }
 
-      // Financial POS Transactions
+      // Financial POS Transactions (cancelled records are permanently immutable)
       match /transactions/{transactionId} {
         allow get: if isSignedIn()
           && isValidId(businessId)
@@ -450,9 +763,15 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(transactionId)
+          && isBusinessOperational(businessId)
           && isValidTransaction(incoming(), businessId)
           && incoming().createdByUid == request.auth.uid
           && incoming().status == 'confirmed'
+          && (
+            (incoming().type == 'income' && isModuleEnabled(businessId, 'income'))
+            || (incoming().type == 'expense' && isModuleEnabled(businessId, 'expenses'))
+            || (incoming().type == 'transfer' && isModuleEnabled(businessId, 'transactions'))
+          )
           && (
             isSuperAdmin(businessId)
             || (
@@ -470,16 +789,18 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(businessId)
           && isValidId(transactionId)
+          && isBusinessOperational(businessId)
           && isValidTransaction(incoming(), businessId)
+          && existing().status == 'confirmed'
           && incoming().businessId == existing().businessId
           && incoming().createdByUid == existing().createdByUid
           && incoming().txNumber == existing().txNumber
+          && incoming().createdAt == existing().createdAt
           && (
-            // Super Admin can edit and cancel/reverse any transaction
+            // Super Admin can edit confirmed transactions or cancel them (cancelled is terminal)
             isSuperAdmin(businessId)
             // Boss can edit confirmed income/expense details (cannot cancel/reverse financial audit trail)
             || (isBoss(businessId)
-              && existing().status == 'confirmed'
               && incoming().status == 'confirmed'
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'amount', 'date', 'category', 'paymentMethod',
@@ -491,26 +812,32 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Business Customers Directory (Boss & Super Admin only)
+      // Business Customers Directory (Boss & Super Admin only, NO public access)
       match /customers/{customerId} {
         allow get, list: if isSignedIn() && isBossOrSuperAdmin(businessId);
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
+          && isBusinessOperational(businessId)
+          && isModuleEnabled(businessId, 'customers')
           && isValidCustomer(incoming(), businessId)
           && incoming().createdByUid == request.auth.uid
           && isBossOrSuperAdmin(businessId);
         allow update: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
+          && isBusinessOperational(businessId)
+          && isModuleEnabled(businessId, 'customers')
           && isBossOrSuperAdmin(businessId)
           && isValidCustomer(incoming(), businessId)
           && incoming().businessId == existing().businessId
           && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'note']);
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
+          && isBusinessOperational(businessId)
           && isSuperAdmin(businessId);
       }
 
@@ -531,6 +858,8 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(reportId)
+          && isBusinessOperational(businessId)
+          && isModuleEnabled(businessId, 'employee_reports')
           && isActiveMember(businessId)
           && isValidEmployeeReport(incoming(), businessId)
           && incoming().employeeUid == request.auth.uid
@@ -538,9 +867,11 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(businessId)
           && isValidId(reportId)
+          && isBusinessOperational(businessId)
           && isValidEmployeeReport(incoming(), businessId)
           && incoming().employeeUid == existing().employeeUid
           && incoming().businessId == existing().businessId
+          && incoming().createdAt == existing().createdAt
           && (
             // Boss & Super Admin can review, approve, reject, add comments
             (isBossOrSuperAdmin(businessId)
@@ -560,6 +891,7 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(reportId)
+          && isBusinessOperational(businessId)
           && isSuperAdmin(businessId);
       }
 
@@ -595,12 +927,14 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(notificationId)
+          && isBusinessOperational(businessId)
           && isBossOrSuperAdmin(businessId)
           && isValidNotification(incoming(), businessId);
         allow update: if false;
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(notificationId)
+          && isBusinessOperational(businessId)
           && isBossOrSuperAdmin(businessId);
       }
     }
