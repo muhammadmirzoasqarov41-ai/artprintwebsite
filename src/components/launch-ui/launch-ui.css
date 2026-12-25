@@ -1,0 +1,280 @@
+/*
+ * Adapted from Launch UI (https://github.com/launch-ui/launch-ui)
+ * Copyright (c) 2024 Mikolaj Dobrucki — MIT License (see ./LICENSE.md)
+ *
+ * Scoped strictly under .lui-root so Tailwind v3 global styles and
+ * existing ARTPRINT POS / admin pages remain completely unaffected.
+ */
+
+.lui-root {
+  --lui-brand: 160 84% 39%;
+  --lui-brand-strong: 214 54% 25%;
+  --lui-glow-primary: 160 84% 39%;
+  --lui-glow-secondary: 214 54% 32%;
+  --lui-shadow: rgba(15, 23, 42, 0.06);
+  --lui-shadow-strong: rgba(15, 23, 42, 0.14);
+  --lui-line-color: hsl(var(--border));
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
+
+.dark .lui-root {
+  --lui-brand: 160 72% 48%;
+  --lui-brand-strong: 212 65% 58%;
+  --lui-glow-primary: 160 72% 45%;
+  --lui-glow-secondary: 212 65% 52%;
+  --lui-shadow: rgba(0, 0, 0, 0.28);
+  --lui-shadow-strong: rgba(0, 0, 0, 0.62);
+  --lui-line-color: hsla(217, 22%, 65%, 0.14);
+}
+
+.lui-container {
+  width: 100%;
+  max-width: 1200px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Structural hairline lines inspired by Launch UI */
+.lui-line-y {
+  border-color: var(--lui-line-color);
+  border-style: solid;
+  border-width: 0 1px;
+}
+
+.lui-line-b {
+  border-color: var(--lui-line-color);
+  border-style: solid;
+  border-width: 0 0 1px;
+}
+
+.lui-line-t {
+  border-color: var(--lui-line-color);
+  border-style: solid;
+  border-width: 1px 0 0;
+}
+
+.lui-line-dashed {
+  border-style: dashed;
+}
+
+/* Glass elevation utilities adapted from Launch UI styles/utils.css */
+.lui-glass-1 {
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card) / 0.92),
+    hsl(var(--card) / 0.68)
+  );
+}
+
+.dark .lui-glass-1 {
+  border: 1px solid hsla(217, 22%, 65%, 0.14);
+  border-top-color: hsla(217, 22%, 75%, 0.22);
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card) / 0.8),
+    hsl(var(--card) / 0.42)
+  );
+}
+
+.lui-glass-2 {
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card)),
+    hsl(var(--card) / 0.88)
+  );
+}
+
+.dark .lui-glass-2 {
+  border: 1px solid hsla(217, 22%, 65%, 0.16);
+  border-top-color: hsla(217, 22%, 80%, 0.26);
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card) / 0.94),
+    hsl(var(--card) / 0.56)
+  );
+}
+
+.lui-glass-3 {
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card)),
+    hsl(var(--card) / 0.9)
+  );
+  box-shadow: 0 20px 25px -5px var(--lui-shadow), 0 8px 10px -6px var(--lui-shadow);
+}
+
+.dark .lui-glass-3 {
+  border: 1px solid hsla(217, 22%, 65%, 0.18);
+  border-top-color: hsla(var(--lui-brand), 0.42);
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card) / 0.95),
+    hsl(var(--card) / 0.65)
+  );
+  box-shadow: 0 25px 50px -12px var(--lui-shadow-strong);
+}
+
+.lui-glass-4 {
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--card)),
+    hsl(var(--muted) / 0.72)
+  );
+  box-shadow: 0 2px 10px var(--lui-shadow);
+}
+
+.dark .lui-glass-4 {
+  border: 1px solid hsla(217, 22%, 70%, 0.18);
+  border-top-color: hsla(217, 22%, 85%, 0.3);
+  background: linear-gradient(
+    to bottom,
+    hsla(var(--primary), 0.16),
+    hsla(var(--primary), 0.06)
+  );
+  box-shadow: 0 8px 24px var(--lui-shadow);
+}
+
+.lui-mockup-shadow {
+  box-shadow: -12px 18px 48px var(--lui-shadow-strong);
+}
+
+/* Soft edge fades adapted from Launch UI */
+.lui-fade-bottom {
+  -webkit-mask-image: linear-gradient(to top, transparent 0%, #000 18%);
+  mask-image: linear-gradient(to top, transparent 0%, #000 18%);
+}
+
+/* Radial glow gradients adapted from Launch UI Glow component */
+.lui-glow-primary {
+  background: radial-gradient(
+    ellipse at center,
+    hsl(var(--lui-glow-primary) / 0.38) 0%,
+    hsl(var(--lui-glow-primary) / 0) 68%
+  );
+}
+
+.lui-glow-secondary {
+  background: radial-gradient(
+    ellipse at center,
+    hsl(var(--lui-glow-secondary) / 0.28) 0%,
+    hsl(var(--lui-glow-secondary) / 0) 64%
+  );
+}
+
+.lui-pricing-aura {
+  background: radial-gradient(
+    ellipse at center,
+    hsl(var(--lui-brand) / 0.22) 0%,
+    transparent 70%
+  );
+}
+
+.dark .lui-pricing-aura {
+  background: radial-gradient(
+    ellipse at center,
+    hsl(var(--lui-brand) / 0.34) 0%,
+    transparent 70%
+  );
+}
+
+.lui-pricing-top-rule {
+  background: linear-gradient(
+    to right,
+    transparent,
+    hsl(var(--lui-brand) / 0.7),
+    transparent
+  );
+}
+
+.lui-hero-heading {
+  background-image: linear-gradient(
+    to bottom right,
+    hsl(var(--foreground)) 35%,
+    hsl(var(--foreground) / 0.72) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.dark .lui-hero-heading {
+  background-image: linear-gradient(
+    to bottom right,
+    hsl(var(--foreground)) 30%,
+    hsl(var(--muted-foreground)) 100%
+  );
+}
+
+/* Smooth compositor-only animations adapted from Launch UI */
+@keyframes lui-appear {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(4px);
+  }
+  60% {
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes lui-appear-zoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.lui-animate-appear {
+  animation: lui-appear 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.lui-animate-appear-zoom {
+  animation: lui-appear-zoom 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.lui-delay-100 {
+  opacity: 0;
+  animation-delay: 80ms;
+}
+
+.lui-delay-200 {
+  opacity: 0;
+  animation-delay: 160ms;
+}
+
+.lui-delay-350 {
+  opacity: 0;
+  animation-delay: 280ms;
+}
+
+.lui-delay-500 {
+  opacity: 0;
+  animation-delay: 420ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lui-animate-appear,
+  .lui-animate-appear-zoom {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}
