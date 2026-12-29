@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from 'react';
-import { Save, Plus, Trash2, Sun, Moon, Camera, Download, KeyRound, ShieldAlert, Eye, EyeOff } from 'lucide-react';
+import { Save, Plus, Trash2, Sun, Moon, Camera, Download, KeyRound, ShieldAlert, Eye, EyeOff, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { CatLoader } from '@/components/pos/CatLoader';
 import { updateProfile } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
@@ -15,8 +15,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePosData } from '@/contexts/PosDataContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAlert } from '@/contexts/AlertContext';
-import { formatUzs, toIntUzs } from '@/lib/currencyUtils';
-import { ROLE_LABELS } from '@/types';
+import { formatUzs, parseStrictIntUzs, toIntUzs } from '@/lib/currencyUtils';
+import { formatDateTimeUz } from '@/lib/dateUtils';
+import { ROLE_LABELS, type ReconciliationResult } from '@/types';
 
 import { isValidPassword, mapAuthErrorUz } from '@/lib/authUtils';
 
@@ -43,10 +44,15 @@ export default function SettingsPage() {
     business,
     isSuperAdmin,
     summary,
+    ledgerAggregate,
+    ledgerInitialized,
+    ledgerReconciling,
+    reconcileLedger,
     updateBusinessSettings,
     legacyCount,
     importLegacyTransactions,
   } = usePosData();
+  const [reconcileResult, setReconcileResult] = React.useState<ReconciliationResult | null>(null);
   const { mode, toggleMode } = useTheme();
   const { success, error, warning } = useAlert();
 
@@ -198,14 +204,24 @@ export default function SettingsPage() {
 
   const handleSaveBusiness = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cashParsed = parseStrictIntUzs(openingCashRaw || '0', { nonNegative: true });
+    if (!cashParsed.ok) {
+      error(`Boshlang'ich naqd balans: ${cashParsed.error}`, 'Xatolik');
+      return;
+    }
+    const bankParsed = parseStrictIntUzs(openingBankRaw || '0', { nonNegative: true });
+    if (!bankParsed.ok) {
+      error(`Boshlang'ich bank/karta balansi: ${bankParsed.error}`, 'Xatolik');
+      return;
+    }
     setBizSaving(true);
     try {
       await updateBusinessSettings({
         name: bizName,
         phone: bizPhone,
         address: bizAddress,
-        openingCashBalance: toIntUzs(openingCashRaw),
-        openingBankBalance: toIntUzs(openingBankRaw),
+        openingCashBalance: cashParsed.value,
+        openingBankBalance: bankParsed.value,
         incomeCategories: incomeCats,
         expenseCategories: expenseCats,
       });
@@ -565,11 +581,120 @@ export default function SettingsPage() {
               </div>
             </section>
 
+            {/* Atomic Ledger Reconciliation Panel (Super Admin only) */}
+            <section className="bg-card border border-border rounded-xl shadow-sm p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-foreground">Moliyaviy balans registri va solishtirish</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Minglab tranzaksiyalarda ham tezkor va aniq O(1) balans hisobini ta&apos;minlovchi atomar registr.
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md border ${
+                    ledgerInitialized
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                      : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900'
+                  }`}
+                >
+                  {ledgerInitialized && <CheckCircle2 className="h-3.5 w-3.5" />}
+                  {ledgerInitialized ? 'Faol (sinxron)' : 'Hali ishga tushirilmagan'}
+                </span>
+              </div>
+
+              {ledgerInitialized && ledgerAggregate && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="text-muted-foreground">Jami yozuvlar</div>
+                    <div className="font-mono font-bold text-sm text-foreground mt-0.5 tabular-nums">
+                      {ledgerAggregate.totalCount.toLocaleString('ru-RU')} ta
+                    </div>
+                    <div className="text-[11px] text-muted-foreground mt-0.5">
+                      Tasdiqlangan: {ledgerAggregate.confirmedCount.toLocaleString('ru-RU')} · Bekor: {ledgerAggregate.cancelledCount.toLocaleString('ru-RU')}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="text-muted-foreground">Kirim / Chiqim</div>
+                    <div className="font-mono font-semibold text-emerald-600 mt-0.5 tabular-nums">
+                      +{formatUzs(ledgerAggregate.totalIncome)}
+                    </div>
+                    <div className="font-mono font-semibold text-red-600 tabular-nums">
+                      −{formatUzs(ledgerAggregate.totalExpense)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/30 p-3">
+                    <div className="text-muted-foreground">Oxirgi solishtirish</div>
+                    <div className="font-mono font-medium text-foreground mt-0.5">
+                      {ledgerAggregate.lastReconciledAt ? formatDateTimeUz(ledgerAggregate.lastReconciledAt) : '—'}
+                    </div>
+                    {(ledgerAggregate.missingPaymentMethodCount ?? 0) > 0 && (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1 font-medium">
+                        Eski to&apos;lov turi yo&apos;q: {(ledgerAggregate.missingPaymentMethodCount ?? 0).toLocaleString('ru-RU')} ta
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {reconcileResult && (
+                <div
+                  className={`rounded-lg border p-3 text-xs ${
+                    reconcileResult.matches
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900 dark:bg-emerald-950/30 dark:border-emerald-900 dark:text-emerald-200'
+                      : 'bg-red-50/70 border-red-200 text-red-900 dark:bg-red-950/30 dark:border-red-900 dark:text-red-200'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    {reconcileResult.matches
+                      ? `Tasdiqlandi: ${reconcileResult.transactionCount.toLocaleString('ru-RU')} ta tranzaksiya balans registri bilan 100% mos.`
+                      : `Tafovut topildi: ${reconcileResult.diffs.length} ta maydon mos emas (${reconcileResult.transactionCount.toLocaleString('ru-RU')} ta yozuv tekshirildi).`}
+                  </div>
+                  {!reconcileResult.matches && reconcileResult.diffs.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5 font-mono">
+                      {reconcileResult.diffs.slice(0, 6).map((d) => (
+                        <li key={d.field}>
+                          {d.field}: kutilgan {d.expected.toLocaleString('ru-RU')} / bazada {d.actual.toLocaleString('ru-RU')}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={ledgerReconciling}
+                  onClick={async () => {
+                    const res = await reconcileLedger(false);
+                    if (res) setReconcileResult(res);
+                  }}
+                  className="gap-2"
+                >
+                  {ledgerReconciling ? <CatLoader size="xs" /> : <RefreshCw className="h-4 w-4" />}
+                  Balansni solishtirish
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={ledgerReconciling}
+                  onClick={async () => {
+                    const res = await reconcileLedger(true);
+                    if (res) setReconcileResult(res);
+                  }}
+                  className="gap-2"
+                >
+                  {ledgerInitialized ? 'Qayta hisoblash va tiklash' : 'Tarixdan ishga tushirish'}
+                </Button>
+              </div>
+            </section>
+
             {/* Starter Tier Security & Migration Notice */}
             <section className="bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl p-5 space-y-2 text-xs text-amber-900 dark:text-amber-200">
               <div className="flex items-center gap-2 font-bold text-sm">
                 <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-                Xavfsizlik arxitekturasi va Standart Firebase migratsiyasi
+                Xavfsizlik arxitekturasi va zaxira nusxa tartibi
               </div>
               <p className="leading-relaxed">
                 Ushbu tizim hozirda Google AI Studio boshqaradigan <strong>Starter Tier Firebase</strong> loyihasida
@@ -578,8 +703,8 @@ export default function SettingsPage() {
               </p>
               <p className="leading-relaxed">
                 <strong>Cheklovlar:</strong> Firebase Admin SDK, Custom Claims va server tomonidan token bekor qilish
-                (revokeRefreshTokens) Starter Tier loyihasida mavjud emas. O&apos;zingiz egalik qiladigan Standart Firebase
-                loyihasiga o&apos;tish uchun qo&apos;llanma: <code className="font-mono">docs/STANDARD_FIREBASE_MIGRATION.md</code>.
+                (revokeRefreshTokens) Starter Tier loyihasida mavjud emas. Zaxira nusxa va tiklash strategiyasi:{' '}
+                <code className="font-mono">docs/BACKUP_AND_RECOVERY.md</code>.
               </p>
             </section>
           </form>

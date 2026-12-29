@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyLedgerDelta,
   computeAccountingSummary,
+  computeLedgerCountersFromTransactions,
   computePeriodComparison,
   computePeriodTotals,
+  computeTransitionDelta,
   generateTxNumber,
   getAccountBucket,
+  isValidEntryPaymentMethod,
   isValidPaymentMethod,
 } from '@/lib/accounting';
 import { toIntUzs } from '@/lib/currencyUtils';
@@ -20,7 +24,7 @@ function makeTx(overrides: Partial<PosTransaction> = {}): PosTransaction {
     amount: overrides.amount ?? 100_000,
     date: overrides.date ?? '2026-12-24T10:00:00.000Z',
     category: overrides.category ?? 'Banner reklama',
-    paymentMethod: overrides.paymentMethod ?? 'cash',
+    paymentMethod: 'paymentMethod' in overrides ? overrides.paymentMethod : 'cash',
     toPaymentMethod: overrides.toPaymentMethod,
     customerId: overrides.customerId,
     customerName: overrides.customerName,
@@ -49,19 +53,31 @@ describe('toIntUzs (integer UZS calculations)', () => {
   });
 });
 
-describe('getAccountBucket & isValidPaymentMethod', () => {
-  it('maps cash to cash bucket and card/bank to bank bucket', () => {
+describe('getAccountBucket, isValidPaymentMethod & isValidEntryPaymentMethod', () => {
+  it('maps cash to cash bucket, card/bank to bank bucket, and missing/invalid to unclassified', () => {
     expect(getAccountBucket('cash')).toBe('cash');
     expect(getAccountBucket('card')).toBe('bank');
     expect(getAccountBucket('bank')).toBe('bank');
+    expect(getAccountBucket(undefined)).toBe('unclassified');
+    expect(getAccountBucket('' as never)).toBe('unclassified');
   });
 
-  it('validates supported payment methods strictly', () => {
+  it('validates historical payment methods including legacy bank', () => {
     expect(isValidPaymentMethod('cash')).toBe(true);
     expect(isValidPaymentMethod('card')).toBe(true);
     expect(isValidPaymentMethod('bank')).toBe(true);
     expect(isValidPaymentMethod('crypto')).toBe(false);
     expect(isValidPaymentMethod(null)).toBe(false);
+    expect(isValidPaymentMethod(undefined)).toBe(false);
+  });
+
+  it('validates active entry payment methods strictly to cash and card only', () => {
+    expect(isValidEntryPaymentMethod('cash')).toBe(true);
+    expect(isValidEntryPaymentMethod('card')).toBe(true);
+    expect(isValidEntryPaymentMethod('bank')).toBe(false);
+    expect(isValidEntryPaymentMethod('')).toBe(false);
+    expect(isValidEntryPaymentMethod(null)).toBe(false);
+    expect(isValidEntryPaymentMethod(undefined)).toBe(false);
   });
 });
 
@@ -193,6 +209,52 @@ describe('computeAccountingSummary', () => {
     expect(summary.cashBalance).toBe(801);
     expect(summary.confirmedCount).toBe(2);
   });
+
+  it('tracks legacy transactions missing paymentMethod separately without defaulting to cash or card', () => {
+    const txs: PosTransaction[] = [
+      makeTx({ id: '1', type: 'income', amount: 250_000, paymentMethod: undefined }),
+      makeTx({ id: '2', type: 'expense', amount: 80_000, paymentMethod: undefined }),
+      makeTx({ id: '3', type: 'income', amount: 100_000, paymentMethod: 'cash' }),
+    ];
+
+    const summary = computeAccountingSummary(txs, 0, 0);
+    expect(summary.totalIncome).toBe(350_000);
+    expect(summary.totalExpense).toBe(80_000);
+    expect(summary.netProfit).toBe(270_000);
+    expect(summary.cashIncome).toBe(100_000);
+    expect(summary.cashBalance).toBe(100_000);
+    expect(summary.bankBalance).toBe(0);
+    expect(summary.unclassifiedIncome).toBe(250_000);
+    expect(summary.unclassifiedExpense).toBe(80_000);
+    expect(summary.missingPaymentMethodCount).toBe(2);
+  });
+
+  it('transitions legacy missing -> cash and cash -> card deltas accurately', () => {
+    const legacyTx = makeTx({ id: '1', type: 'income', amount: 300_000, paymentMethod: undefined });
+    const baseCounters = computeLedgerCountersFromTransactions([legacyTx]);
+    expect(baseCounters.unclassifiedIncome).toBe(300_000);
+    expect(baseCounters.missingPaymentMethodCount).toBe(1);
+    expect(baseCounters.cashIncome).toBe(0);
+
+    // Fix missing -> cash
+    const toCash = { ...legacyTx, paymentMethod: 'cash' as const };
+    const d1 = computeTransitionDelta(legacyTx, toCash, { strict: true });
+    const afterCash = applyLedgerDelta(baseCounters, d1);
+    expect(afterCash.unclassifiedIncome).toBe(0);
+    expect(afterCash.missingPaymentMethodCount).toBe(0);
+    expect(afterCash.cashIncome).toBe(300_000);
+    expect(afterCash.bankIncome).toBe(0);
+
+    // Edit cash -> card
+    const toCard = { ...toCash, paymentMethod: 'card' as const };
+    const d2 = computeTransitionDelta(toCash, toCard, { strict: true });
+    const afterCard = applyLedgerDelta(afterCash, d2);
+    expect(afterCard.cashIncome).toBe(0);
+    expect(afterCard.bankIncome).toBe(300_000);
+    expect(afterCard.totalIncome).toBe(300_000);
+    expect(afterCard.unclassifiedIncome).toBe(0);
+    expect(afterCard.missingPaymentMethodCount).toBe(0);
+  });
 });
 
 describe('computePeriodTotals & computePeriodComparison', () => {
@@ -252,8 +314,17 @@ describe('computePeriodTotals & computePeriodComparison', () => {
 });
 
 describe('generateTxNumber', () => {
-  it('generates formatted AP-YYMMDD-XXXX transaction identifiers', () => {
-    const txNo = generateTxNumber(new Date(2026, 11, 24));
-    expect(txNo).toMatch(/^AP-261224-\d{4}$/);
+  it('generates formatted collision-resistant AP-YYMMDD-XXXXXX transaction identifiers in Asia/Tashkent', () => {
+    const txNo = generateTxNumber(new Date('2026-12-24T12:00:00.000Z'));
+    expect(txNo).toMatch(/^AP-261224-[A-Z0-9]{4,6}$/);
+    const set = new Set(Array.from({ length: 200 }, () => generateTxNumber(new Date('2026-12-24T12:00:00.000Z'))));
+    expect(set.size).toBe(200);
+  });
+
+  it('uses Asia/Tashkent date for late UTC timestamps', () => {
+    // 2026-12-24T21:00:00Z is 2026-12-25 02:00 in Tashkent (+05:00)
+    const txNo = generateTxNumber(new Date('2026-12-24T21:00:00.000Z'));
+    expect(txNo).toMatch(/^AP-261225-[A-Z0-9]{4,6}$/);
   });
 });
+

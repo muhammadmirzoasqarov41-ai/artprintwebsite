@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// AnjurXKassa / ARTPRINT — Phase 1 Hardened Multi-Tenant Firestore Security Rules
+// ARTPRINT CRM — Single-Business Production-Hardened Firestore Security Rules
 // DO NOT DEPLOY TO PRODUCTION AUTOMATICALLY. Review and run emulator tests first.
 
 service cloud.firestore {
@@ -27,8 +27,13 @@ service cloud.firestore {
       return u is string && u.size() >= 3 && u.size() <= 32 && u.matches('^[a-z0-9._\\-]+$');
     }
 
-    function isValidSlug(s) {
-      return s is string && s.size() >= 3 && s.size() <= 64 && s.matches('^[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])?$');
+    function isValidDateKey(k) {
+      return k is string && k.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidIsoDateString(s) {
+      return s is string && s.size() >= 10 && s.size() <= 40
+        && s.matches('^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+\\-]\\d{2}:\\d{2}))?$');
     }
 
     function incoming() {
@@ -43,20 +48,33 @@ service cloud.firestore {
       return role is string && role in ['super_admin', 'boss', 'employee'];
     }
 
-    function isValidModuleKey(key) {
-      return key is string && key in [
-        'dashboard', 'income', 'expenses', 'transactions',
-        'customers', 'reports', 'employee_reports',
-        'users', 'settings', 'audit'
-      ];
+    // Backwards-compatible role field validation for legacy 'admin'/'cashier' member docs
+    function isValidStoredRole(role) {
+      return role is string && role in ['super_admin', 'boss', 'employee', 'admin', 'cashier'];
     }
 
     function isValidPaymentMethod(method) {
       return method is string && method in ['cash', 'card', 'bank'];
     }
 
+    function isValidActivePaymentMethod(method) {
+      return method is string && method in ['cash', 'card'];
+    }
+
     function isValidReportStatus(status) {
       return status is string && status in ['yangi', 'korib_chiqilmoqda', 'tasdiqlandi', 'rad_etildi'];
+    }
+
+    function isSafeInt(n) {
+      return n is number && n == int(n) && n >= -9007199254740991 && n <= 9007199254740991;
+    }
+
+    function isSafeNonNegInt(n) {
+      return n is number && n == int(n) && n >= 0 && n <= 9007199254740991;
+    }
+
+    function isSafePosInt(n) {
+      return n is number && n == int(n) && n > 0 && n <= 9007199254740991;
     }
 
     function businessPath(businessId) {
@@ -65,34 +83,6 @@ service cloud.firestore {
 
     function memberPath(businessId, uid) {
       return /databases/$(database)/documents/businesses/$(businessId)/members/$(uid);
-    }
-
-    function platformUserPath(uid) {
-      return /databases/$(database)/documents/platformUsers/$(uid);
-    }
-
-    // Platform RBAC (NEVER derived from client claims or writable from clients)
-    function isActivePlatformUser() {
-      return isSignedIn()
-        && exists(platformUserPath(request.auth.uid))
-        && get(platformUserPath(request.auth.uid)).data.status == 'active';
-    }
-
-    function isPlatformSuperAdmin() {
-      return isActivePlatformUser()
-        && get(platformUserPath(request.auth.uid)).data.role == 'platform_super_admin';
-    }
-
-    function isPlatformSupport() {
-      return isActivePlatformUser()
-        && get(platformUserPath(request.auth.uid)).data.role == 'platform_support';
-    }
-
-    // Business lifecycle status check (missing legacy status defaults to active for ArtPrint compat)
-    function isBusinessOperational(businessId) {
-      return exists(businessPath(businessId))
-        && (!('status' in get(businessPath(businessId)).data)
-            || get(businessPath(businessId)).data.status == 'active');
     }
 
     function isBusinessOwner(businessId) {
@@ -111,7 +101,7 @@ service cloud.firestore {
       return get(memberPath(businessId, request.auth.uid)).data.role;
     }
 
-    // Backwards-compatible mapping for legacy ArtPrint owner/admin/boss records
+    // Backwards-compatible mapping for legacy ARTPRINT owner/admin/cashier records
     function isSuperAdmin(businessId) {
       return isBusinessOwner(businessId)
         || (hasActiveMemberRecord(businessId) && memberRole(businessId) in ['super_admin', 'admin']);
@@ -145,21 +135,21 @@ service cloud.firestore {
         && get(memberPath(businessId, memberId)).data.role == 'employee';
     }
 
-    function isModuleEnabled(businessId, moduleKey) {
-      let modPath = /databases/$(database)/documents/businesses/$(businessId)/modules/$(moduleKey);
-      return moduleKey in ['dashboard', 'settings']
-        || !exists(modPath)
-        || get(modPath).data.enabled == true;
+    // Validation matches normalized role OR raw legacy role (prevents breaking legacy admin/cashier audit writes)
+    function actorRoleMatchesMember(businessId, role) {
+      return (isSuperAdmin(businessId) && role == 'super_admin')
+        || (isBoss(businessId) && role == 'boss')
+        || (hasActiveMemberRecord(businessId) && role == memberRole(businessId));
     }
 
-    // Validation helpers (Anti-Update-Gap)
+    // Validation helpers
     function isValidUserProfileFields(data) {
       return (!('businessId' in data) || isValidId(data.businessId))
         && (!('username' in data) || isValidUsername(data.username))
         && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
         && (!('email' in data) || (data.email is string && data.email.size() <= 160))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
-        && (!('role' in data) || data.role in ['super_admin', 'boss', 'employee', 'admin', 'cashier'])
+        && (!('role' in data) || isValidStoredRole(data.role))
         && (!('active' in data) || data.active is bool)
         && (!('mustChangePassword' in data) || data.mustChangePassword is bool)
         && (!('currency' in data) || data.currency in ['UZS'])
@@ -171,109 +161,113 @@ service cloud.firestore {
     function isValidBusiness(data) {
       return data.keys().hasAll(['name', 'ownerId', 'openingCashBalance', 'openingBankBalance'])
         && data.keys().hasOnly([
-          'name', 'slug', 'status', 'selectedModules', 'ownerId', 'phone', 'address',
+          'name', 'ownerId', 'phone', 'address',
           'openingCashBalance', 'openingBankBalance',
           'incomeCategories', 'expenseCategories',
           'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && (!('slug' in data) || isValidSlug(data.slug))
-        && (!('status' in data) || data.status in ['active', 'suspended', 'blocked', 'pending_setup'])
-        && (!('selectedModules' in data) || (data.selectedModules is list && data.selectedModules.size() >= 1 && data.selectedModules.size() <= 10 && data.selectedModules[0] is string))
         && isValidId(data.ownerId)
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
-        && data.openingCashBalance is number && data.openingCashBalance >= 0
-        && data.openingBankBalance is number && data.openingBankBalance >= 0
+        && isSafeNonNegInt(data.openingCashBalance)
+        && isSafeNonNegInt(data.openingBankBalance)
         && (!('incomeCategories' in data) || (data.incomeCategories is list && data.incomeCategories.size() <= 40 && (data.incomeCategories.size() == 0 || data.incomeCategories[0] is string)))
         && (!('expenseCategories' in data) || (data.expenseCategories is list && data.expenseCategories.size() <= 40 && (data.expenseCategories.size() == 0 || data.expenseCategories[0] is string)))
         && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
-    function isValidBusinessModule(data, businessId, moduleKey) {
-      return data.keys().hasAll(['businessId', 'moduleKey', 'enabled', 'updatedByUid', 'updatedAt'])
-        && data.keys().hasOnly(['businessId', 'moduleKey', 'enabled', 'updatedByUid', 'updatedAt'])
-        && data.businessId == businessId
-        && data.moduleKey == moduleKey
-        && isValidModuleKey(data.moduleKey)
-        && data.enabled is bool
-        && (!(moduleKey in ['dashboard', 'settings']) || data.enabled == true)
-        && data.updatedByUid == request.auth.uid
-        && data.updatedAt is timestamp
-        && data.updatedAt == request.time;
-    }
-
-    function isValidSupportAccessGrant(data) {
-      return data.keys().hasAll(['businessId', 'supportUid', 'grantedByOwnerUid', 'reason', 'status', 'expiresAt', 'createdAt'])
-        && data.keys().hasOnly(['businessId', 'supportUid', 'grantedByOwnerUid', 'reason', 'status', 'expiresAt', 'createdAt', 'revokedAt'])
-        && isValidId(data.businessId)
-        && isValidId(data.supportUid)
-        && isValidId(data.grantedByOwnerUid)
-        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 500
-        && data.status in ['active', 'revoked']
-        && data.expiresAt is timestamp
-        && data.createdAt is timestamp
-        && (!('revokedAt' in data) || data.revokedAt is timestamp);
-    }
-
-    function isValidRegisterClosing(data, businessId) {
+    function isValidLedgerAggregate(data, businessId) {
       return data.keys().hasAll([
-          'businessId', 'closingDate',
-          'openingCashBalance', 'openingBankBalance',
-          'expectedCashBalance', 'expectedBankBalance',
-          'countedCashBalance', 'countedBankBalance',
-          'cashVariance', 'bankVariance',
-          'transactionCount', 'closedByUid', 'closedByName',
-          'status', 'createdAt'
+          'schemaVersion', 'businessId',
+          'totalIncome', 'totalExpense',
+          'cashIncome', 'cashExpense', 'cashTransferIn', 'cashTransferOut',
+          'bankIncome', 'bankExpense', 'bankTransferIn', 'bankTransferOut',
+          'confirmedCount', 'cancelledCount', 'totalCount', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'businessId', 'closingDate',
-          'openingCashBalance', 'openingBankBalance',
-          'expectedCashBalance', 'expectedBankBalance',
-          'countedCashBalance', 'countedBankBalance',
-          'cashVariance', 'bankVariance',
-          'transactionCount', 'closedByUid', 'closedByName',
-          'notes', 'status', 'createdAt'
+          'schemaVersion', 'businessId',
+          'totalIncome', 'totalExpense',
+          'cashIncome', 'cashExpense', 'cashTransferIn', 'cashTransferOut',
+          'bankIncome', 'bankExpense', 'bankTransferIn', 'bankTransferOut',
+          'unclassifiedIncome', 'unclassifiedExpense', 'missingPaymentMethodCount',
+          'confirmedCount', 'cancelledCount', 'totalCount',
+          'updatedAt', 'lastTxId', 'lastReconciledAt'
         ])
+        && data.schemaVersion == 1
         && data.businessId == businessId
-        && data.closingDate is string && data.closingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
-        && data.openingCashBalance is int && data.openingCashBalance >= 0
-        && data.openingBankBalance is int && data.openingBankBalance >= 0
-        && data.expectedCashBalance is int
-        && data.expectedBankBalance is int
-        && data.countedCashBalance is int && data.countedCashBalance >= 0
-        && data.countedBankBalance is int && data.countedBankBalance >= 0
-        && data.cashVariance is int && data.cashVariance == (data.countedCashBalance - data.expectedCashBalance)
-        && data.bankVariance is int && data.bankVariance == (data.countedBankBalance - data.expectedBankBalance)
-        && data.transactionCount is int && data.transactionCount >= 0
-        && data.closedByUid == request.auth.uid
-        && data.closedByName is string && data.closedByName.size() >= 1 && data.closedByName.size() <= 120
-        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
-        && data.status == 'closed'
-        && data.createdAt is timestamp
-        && data.createdAt == request.time;
+        && isSafeNonNegInt(data.totalIncome)
+        && isSafeNonNegInt(data.totalExpense)
+        && isSafeNonNegInt(data.cashIncome)
+        && isSafeNonNegInt(data.cashExpense)
+        && isSafeNonNegInt(data.cashTransferIn)
+        && isSafeNonNegInt(data.cashTransferOut)
+        && isSafeNonNegInt(data.bankIncome)
+        && isSafeNonNegInt(data.bankExpense)
+        && isSafeNonNegInt(data.bankTransferIn)
+        && isSafeNonNegInt(data.bankTransferOut)
+        && (!('unclassifiedIncome' in data) || isSafeNonNegInt(data.unclassifiedIncome))
+        && (!('unclassifiedExpense' in data) || isSafeNonNegInt(data.unclassifiedExpense))
+        && (!('missingPaymentMethodCount' in data) || isSafeNonNegInt(data.missingPaymentMethodCount))
+        && isSafeNonNegInt(data.confirmedCount)
+        && isSafeNonNegInt(data.cancelledCount)
+        && isSafeNonNegInt(data.totalCount)
+        && isValidIsoDateString(data.updatedAt)
+        && (!('lastTxId' in data) || (data.lastTxId is string && data.lastTxId.size() <= 128))
+        && (!('lastReconciledAt' in data) || isValidIsoDateString(data.lastReconciledAt));
     }
 
-    function isValidTransactionCounter(data, businessId) {
-      return data.keys().hasAll(['businessId', 'dateKey', 'lastSequence', 'updatedAt'])
-        && data.keys().hasOnly(['businessId', 'dateKey', 'lastSequence', 'updatedAt'])
+    function isValidDailySummary(data, businessId, dateKey) {
+      return data.keys().hasAll([
+          'businessId', 'dateKey',
+          'totalIncome', 'totalExpense',
+          'cashIncome', 'cashExpense',
+          'bankIncome', 'bankExpense',
+          'cashTransferIn', 'cashTransferOut',
+          'bankTransferIn', 'bankTransferOut',
+          'confirmedCount', 'cancelledCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'businessId', 'dateKey',
+          'totalIncome', 'totalExpense',
+          'cashIncome', 'cashExpense',
+          'bankIncome', 'bankExpense',
+          'cashTransferIn', 'cashTransferOut',
+          'bankTransferIn', 'bankTransferOut',
+          'unclassifiedIncome', 'unclassifiedExpense', 'missingPaymentMethodCount',
+          'confirmedCount', 'cancelledCount', 'updatedAt'
+        ])
         && data.businessId == businessId
-        && data.dateKey is string && data.dateKey.matches('^\\d{6}$')
-        && data.lastSequence is int && data.lastSequence >= 1
-        && data.updatedAt is timestamp
-        && data.updatedAt == request.time;
+        && data.dateKey == dateKey
+        && isValidDateKey(dateKey)
+        && isSafeNonNegInt(data.totalIncome)
+        && isSafeNonNegInt(data.totalExpense)
+        && isSafeNonNegInt(data.cashIncome)
+        && isSafeNonNegInt(data.cashExpense)
+        && isSafeNonNegInt(data.bankIncome)
+        && isSafeNonNegInt(data.bankExpense)
+        && isSafeNonNegInt(data.cashTransferIn)
+        && isSafeNonNegInt(data.cashTransferOut)
+        && isSafeNonNegInt(data.bankTransferIn)
+        && isSafeNonNegInt(data.bankTransferOut)
+        && (!('unclassifiedIncome' in data) || isSafeNonNegInt(data.unclassifiedIncome))
+        && (!('unclassifiedExpense' in data) || isSafeNonNegInt(data.unclassifiedExpense))
+        && (!('missingPaymentMethodCount' in data) || isSafeNonNegInt(data.missingPaymentMethodCount))
+        && isSafeNonNegInt(data.confirmedCount)
+        && isSafeNonNegInt(data.cancelledCount)
+        && isValidIsoDateString(data.updatedAt);
     }
 
     function isValidIdempotencyKey(data, businessId, key) {
       return data.keys().hasAll(['key', 'businessId', 'transactionId', 'actorUid', 'createdAt'])
-        && data.keys().hasOnly(['key', 'businessId', 'transactionId', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly(['key', 'businessId', 'transactionId', 'actorUid', 'operationType', 'createdAt'])
         && data.key == key
         && data.businessId == businessId
         && isValidId(data.transactionId)
         && data.actorUid == request.auth.uid
-        && data.createdAt is timestamp
-        && data.createdAt == request.time;
+        && (!('operationType' in data) || data.operationType in ['transaction_create', 'customer_debt'])
+        && isValidIsoDateString(data.createdAt);
     }
 
     function isValidMember(data) {
@@ -288,9 +282,9 @@ service cloud.firestore {
         && (!('email' in data) || (data.email is string && data.email.size() <= 160))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
-        && isValidRole(data.role)
+        && isValidStoredRole(data.role)
         && data.canAddTransactions is bool
-        && data.maxExpenseAmount is number && data.maxExpenseAmount >= 0
+        && isSafeNonNegInt(data.maxExpenseAmount)
         && data.active is bool
         && (!('mustChangePassword' in data) || data.mustChangePassword is bool)
         && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
@@ -300,7 +294,7 @@ service cloud.firestore {
     function isValidTransaction(data, businessId) {
       return data.keys().hasAll([
           'txNumber', 'businessId', 'type', 'status', 'amount',
-          'date', 'category', 'paymentMethod',
+          'date', 'category',
           'createdByUid', 'createdByName', 'createdAt'
         ])
         && data.keys().hasOnly([
@@ -308,41 +302,87 @@ service cloud.firestore {
           'date', 'category', 'paymentMethod', 'toPaymentMethod',
           'customerId', 'customerName', 'description',
           'createdByUid', 'createdByName', 'createdAt',
-          'updatedAt', 'updatedByName',
-          'cancelledReason', 'cancelledAt', 'cancelledByName'
+          'updatedAt', 'updatedByUid', 'updatedByName',
+          'cancelledReason', 'cancelledAt', 'cancelledByUid', 'cancelledByName'
         ])
         && data.txNumber is string && data.txNumber.size() >= 3 && data.txNumber.size() <= 32
         && data.businessId == businessId
         && data.type is string && data.type in ['income', 'expense', 'transfer']
         && data.status is string && data.status in ['confirmed', 'cancelled']
-        && data.amount is number && data.amount > 0 && data.amount == int(data.amount)
-        && data.date is string && data.date.size() >= 10 && data.date.size() <= 40
+        && isSafePosInt(data.amount)
+        && isValidIsoDateString(data.date)
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
-        && isValidPaymentMethod(data.paymentMethod)
-        && (!('toPaymentMethod' in data) || (data.type == 'transfer' && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
-        && (data.type != 'transfer' || ('toPaymentMethod' in data && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
+        && (!('paymentMethod' in data) || isValidPaymentMethod(data.paymentMethod))
+        && (!('toPaymentMethod' in data) || (data.type == 'transfer' && 'paymentMethod' in data && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
+        && (data.type != 'transfer' || ('paymentMethod' in data && 'toPaymentMethod' in data && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
         && (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128))
         && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 140))
         && (!('description' in data) || (data.description is string && data.description.size() <= 600))
         && isValidId(data.createdByUid)
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
-        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40
-        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40))
+        && isValidIsoDateString(data.createdAt)
+        && (!('updatedAt' in data) || isValidIsoDateString(data.updatedAt))
+        && (!('updatedByUid' in data) || isValidId(data.updatedByUid))
         && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
         && (!('cancelledReason' in data) || (data.cancelledReason is string && data.cancelledReason.size() <= 300))
-        && (!('cancelledAt' in data) || (data.cancelledAt is string && data.cancelledAt.size() <= 40))
+        && (!('cancelledAt' in data) || isValidIsoDateString(data.cancelledAt))
+        && (!('cancelledByUid' in data) || isValidId(data.cancelledByUid))
         && (!('cancelledByName' in data) || (data.cancelledByName is string && data.cancelledByName.size() <= 120));
     }
 
     function isValidCustomer(data, businessId) {
       return data.keys().hasAll(['businessId', 'name', 'createdByUid', 'createdAt'])
-        && data.keys().hasOnly(['businessId', 'name', 'phone', 'note', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'businessId', 'name', 'phone', 'note',
+          'totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
         && data.businessId == businessId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && (!('totalDebt' in data) || isSafeNonNegInt(data.totalDebt))
+        && (!('totalPaid' in data) || isSafeNonNegInt(data.totalPaid))
+        && (!('debtBalance' in data) || isSafeInt(data.debtBalance))
+        && (!('debtEntryCount' in data) || isSafeNonNegInt(data.debtEntryCount))
         && isValidId(data.createdByUid)
-        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidCustomerDebtEntry(data, businessId, customerId) {
+      return data.keys().hasAll([
+          'businessId', 'customerId', 'type', 'status', 'amount',
+          'date', 'createdByUid', 'createdByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'businessId', 'customerId', 'type', 'status', 'amount',
+          'adjustmentDirection', 'paymentMethod',
+          'linkedTransactionId', 'linkedTxNumber',
+          'date', 'description',
+          'createdByUid', 'createdByName', 'createdAt',
+          'cancelledReason', 'cancelledAt', 'cancelledByUid', 'cancelledByName',
+          'idempotencyKey'
+        ])
+        && data.businessId == businessId
+        && data.customerId == customerId
+        && data.type in ['debt', 'payment', 'adjustment']
+        && data.status in ['confirmed', 'cancelled']
+        && isSafePosInt(data.amount)
+        && (!('adjustmentDirection' in data) || data.adjustmentDirection in ['increase', 'decrease'])
+        && (!('paymentMethod' in data) || isValidPaymentMethod(data.paymentMethod))
+        && (!('linkedTransactionId' in data) || (data.linkedTransactionId is string && data.linkedTransactionId.size() <= 128))
+        && (!('linkedTxNumber' in data) || (data.linkedTxNumber is string && data.linkedTxNumber.size() <= 32))
+        && isValidIsoDateString(data.date)
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && isValidIsoDateString(data.createdAt)
+        && (!('cancelledReason' in data) || (data.cancelledReason is string && data.cancelledReason.size() <= 300))
+        && (!('cancelledAt' in data) || isValidIsoDateString(data.cancelledAt))
+        && (!('cancelledByUid' in data) || isValidId(data.cancelledByUid))
+        && (!('cancelledByName' in data) || (data.cancelledByName is string && data.cancelledByName.size() <= 120))
+        && (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128));
     }
 
     function isValidEmployeeReport(data, businessId) {
@@ -386,7 +426,7 @@ service cloud.firestore {
         && (!('targetType' in data) || (data.targetType is string && data.targetType.size() <= 60))
         && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
         && (!('metadata' in data) || (data.metadata is map && data.metadata.size() <= 20))
-        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+        && isValidIsoDateString(data.createdAt);
     }
 
     function isValidNotification(data, businessId) {
@@ -404,100 +444,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // AnjurXKassa Phase 1 — Platform Collections (strict server-managed writes)
-    // -------------------------------------------------------------------------
-
-    // Platform administrator accounts — NEVER writable from clients
-    match /platformUsers/{uid} {
-      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isPlatformSuperAdmin());
-      allow list: if isPlatformSuperAdmin();
-      allow create, update, delete: if false;
-    }
-
-    // Global tenant membership index — strictly scoped; clients cannot elevate privileges
-    match /businessMemberships/{membershipId} {
-      allow get: if isSignedIn()
-        && isValidId(membershipId)
-        && (
-          existing().uid == request.auth.uid
-          || isBossOrSuperAdmin(existing().businessId)
-          || isPlatformSuperAdmin()
-        );
-      allow list: if isSignedIn()
-        && (
-          resource.data.uid == request.auth.uid
-          || isBossOrSuperAdmin(resource.data.businessId)
-          || isPlatformSuperAdmin()
-        );
-      allow create, update, delete: if false;
-    }
-
-    // Subscriptions (minimum 100,000 UZS/month) — NEVER writable from clients
-    match /subscriptions/{businessId} {
-      allow get: if isSignedIn()
-        && isValidId(businessId)
-        && (isBossOrSuperAdmin(businessId) || isPlatformSuperAdmin() || isPlatformSupport());
-      allow list: if isPlatformSuperAdmin() || isPlatformSupport();
-      allow create, update, delete: if false;
-    }
-
-    // Manual subscription payment records — immutable & NEVER writable from clients
-    match /subscriptionPayments/{paymentId} {
-      allow get: if isSignedIn()
-        && isValidId(paymentId)
-        && (isBusinessOwner(existing().businessId) || isPlatformSuperAdmin());
-      allow list: if isSignedIn()
-        && (isBusinessOwner(resource.data.businessId) || isPlatformSuperAdmin());
-      allow create, update, delete: if false;
-    }
-
-    // Platform audit logs — immutable & NEVER writable from clients
-    match /platformAuditLogs/{logId} {
-      allow get, list: if isPlatformSuperAdmin();
-      allow create, update, delete: if false;
-    }
-
-    // Explicit, time-limited, audited support access grants issued ONLY by the business owner
-    match /supportAccessGrants/{grantId} {
-      allow get: if isSignedIn()
-        && isValidId(grantId)
-        && (
-          isBusinessOwner(existing().businessId)
-          || isPlatformSuperAdmin()
-          || (isPlatformSupport() && existing().supportUid == request.auth.uid)
-        );
-      allow list: if isSignedIn()
-        && (
-          isBusinessOwner(resource.data.businessId)
-          || isPlatformSuperAdmin()
-          || (isPlatformSupport() && resource.data.supportUid == request.auth.uid)
-        );
-      allow create: if isSignedIn()
-        && isValidId(grantId)
-        && isValidSupportAccessGrant(incoming())
-        && isBusinessOwner(incoming().businessId)
-        && incoming().grantedByOwnerUid == request.auth.uid
-        && incoming().status == 'active'
-        && incoming().createdAt == request.time
-        && incoming().expiresAt > request.time;
-      allow update: if isSignedIn()
-        && isValidId(grantId)
-        && isValidSupportAccessGrant(incoming())
-        && isBusinessOwner(existing().businessId)
-        && existing().status == 'active'
-        && incoming().status == 'revoked'
-        && incoming().businessId == existing().businessId
-        && incoming().supportUid == existing().supportUid
-        && incoming().grantedByOwnerUid == existing().grantedByOwnerUid
-        && incoming().expiresAt == existing().expiresAt
-        && incoming().createdAt == existing().createdAt
-        && incoming().revokedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt']);
-      allow delete: if false;
-    }
-
-    // -------------------------------------------------------------------------
-    // Existing ARTPRINT Workspace Rules (preserved & hardened)
+    // ARTPRINT CRM Workspace Rules
     // -------------------------------------------------------------------------
 
     // Immutable singleton workspace bootstrap config
@@ -525,27 +472,21 @@ service cloud.firestore {
           'profileImageBase64', 'createdAt', 'lastLoginAt'
         ])
         && (
-          // Self-bootstrap ONLY when creating own super_admin workspace if no system/config yet
           (isOwner(userId)
             && incoming().businessId == userId
             && (!exists(/databases/$(database)/documents/system/config) || get(/databases/$(database)/documents/system/config).data.primaryAdminUid == userId))
-          // OR Super Admin provisioning Boss/Employee/Super Admin
           || isSuperAdmin(incoming().businessId)
-          // OR Boss provisioning Employee ONLY
           || (isBoss(incoming().businessId) && incoming().role == 'employee')
         );
       allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUserProfileFields(incoming())
         && (
-          // Users may ONLY update their own profile presentation, password flag, and lastLoginAt (NEVER role/businessId/active!)
           (isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'username', 'profileImageBase64', 'mustChangePassword', 'lastLoginAt', 'email'
             ]))
-          // Super Admin may manage workspace user pointers
           || isSuperAdmin(existing().businessId)
-          // Boss may update ONLY employee user pointers (never role escalation to boss/super_admin!)
           || (isBoss(existing().businessId)
             && existing().role == 'employee'
             && incoming().role == 'employee'
@@ -555,131 +496,102 @@ service cloud.firestore {
         );
       allow delete: if false;
 
-      // Legacy SpendSense transactions (read-only for seamless migration)
+      // Legacy SpendSense transactions (read-only for migration)
       match /transactions/{transactionId} {
         allow get, list: if isSignedIn() && isValidId(userId) && isOwner(userId);
         allow create, update, delete: if false;
       }
     }
 
-    // Tenant Business Workspace
+    // ARTPRINT Workspace
     match /businesses/{businessId} {
-      allow get: if isSignedIn()
-        && isValidId(businessId)
-        && (isActiveMember(businessId) || isPlatformSuperAdmin() || isPlatformSupport());
-      allow list: if isPlatformSuperAdmin() || isPlatformSupport();
+      allow get: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
+      allow list: if false;
       allow create: if isSignedIn()
         && isValidId(businessId)
         && isValidBusiness(incoming())
         && incoming().ownerId == request.auth.uid
         && businessId == request.auth.uid
-        && (!('status' in incoming()) || incoming().status == 'active')
         && (!exists(/databases/$(database)/documents/system/config)
             || get(/databases/$(database)/documents/system/config).data.primaryAdminUid == request.auth.uid);
-      // Only Business Owner / Super Admin may change business settings, categories, and opening balances (NEVER status!)
       allow update: if isSignedIn()
         && isValidId(businessId)
         && isSuperAdmin(businessId)
-        && isBusinessOperational(businessId)
         && isValidBusiness(incoming())
         && incoming().ownerId == existing().ownerId
-        && (!('status' in incoming()) || incoming().status == existing().status)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'phone', 'address', 'selectedModules',
+          'name', 'phone', 'address',
           'openingCashBalance', 'openingBankBalance',
           'incomeCategories', 'expenseCategories', 'updatedAt'
         ]);
       allow delete: if false;
 
-      // Per-business module toggle state (disabling preserves existing data)
-      match /modules/{moduleKey} {
-        allow get, list: if isSignedIn() && isActiveMember(businessId);
-        allow create, update: if isSignedIn()
-          && isValidId(businessId)
-          && isValidModuleKey(moduleKey)
-          && isSuperAdmin(businessId)
-          && isBusinessOperational(businessId)
-          && isValidBusinessModule(incoming(), businessId, moduleKey);
-        allow delete: if false;
-      }
-
-      // Immutable persisted end-of-day register closings
-      match /registerClosings/{closingId} {
-        allow get, list: if isSignedIn()
-          && isBossOrSuperAdmin(businessId)
-          && isBusinessOperational(businessId);
-        allow create: if isSignedIn()
-          && isValidId(businessId)
-          && isValidId(closingId)
-          && isBossOrSuperAdmin(businessId)
-          && isBusinessOperational(businessId)
-          && isValidRegisterClosing(incoming(), businessId);
-        allow update, delete: if false;
-      }
-
-      // Per-business monotonic sequence counters for unique txNumber generation
-      match /counters/{counterId} {
-        allow get: if isSignedIn()
-          && isValidId(businessId)
-          && isValidId(counterId)
-          && isActiveMember(businessId)
-          && isBusinessOperational(businessId);
+      // Atomic O(1) ledger aggregate (active member read; authorized atomic tx update; Super Admin rebuild)
+      match /meta/{docId} {
+        allow get: if isSignedIn() && isValidId(businessId) && docId == 'ledger' && isActiveMember(businessId);
         allow list: if false;
         allow create: if isSignedIn()
           && isValidId(businessId)
-          && isValidId(counterId)
-          && isActiveMember(businessId)
-          && isBusinessOperational(businessId)
-          && isValidTransactionCounter(incoming(), businessId)
-          && incoming().lastSequence == 1;
+          && docId == 'ledger'
+          && isSuperAdmin(businessId)
+          && isValidLedgerAggregate(incoming(), businessId);
         allow update: if isSignedIn()
           && isValidId(businessId)
-          && isValidId(counterId)
-          && isActiveMember(businessId)
-          && isBusinessOperational(businessId)
-          && isValidTransactionCounter(incoming(), businessId)
+          && docId == 'ledger'
+          && isValidLedgerAggregate(incoming(), businessId)
           && incoming().businessId == existing().businessId
-          && incoming().dateKey == existing().dateKey
-          && incoming().lastSequence == existing().lastSequence + 1;
+          && (
+            isBossOrSuperAdmin(businessId)
+            || isAuthorizedEmployee(businessId)
+          );
         allow delete: if false;
       }
 
-      // Immutable idempotency keys preventing duplicate financial transactions
+      // Daily Asia/Tashkent accounting rollup summaries (active member read for full finance view)
+      match /dailySummaries/{dateKey} {
+        allow get, list: if isSignedIn() && isValidId(businessId) && isActiveMember(businessId);
+        allow create, update: if isSignedIn()
+          && isValidId(businessId)
+          && isValidDateKey(dateKey)
+          && isValidDailySummary(incoming(), businessId, dateKey)
+          && (
+            isBossOrSuperAdmin(businessId)
+            || isAuthorizedEmployee(businessId)
+          );
+        allow delete: if false;
+      }
+
+      // Immutable idempotency keys preventing duplicate financial transactions & debt entries
       match /idempotencyKeys/{key} {
         allow get: if isSignedIn()
           && isValidId(businessId)
           && isValidId(key)
-          && isActiveMember(businessId)
-          && isBusinessOperational(businessId);
+          && isActiveMember(businessId);
         allow list: if false;
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(key)
           && isActiveMember(businessId)
-          && isBusinessOperational(businessId)
           && isValidIdempotencyKey(incoming(), businessId, key);
         allow update, delete: if false;
       }
 
-      // Authoritative RBAC Members
+      // Authoritative RBAC Members (list restricted to Boss/Super Admin to protect employee PII)
       match /members/{memberId} {
         allow get: if isSignedIn()
           && isValidId(businessId)
           && isValidId(memberId)
           && (isBossOrSuperAdmin(businessId) || request.auth.uid == memberId);
-        allow list: if isSignedIn() && isActiveMember(businessId);
+        allow list: if isSignedIn() && isValidId(businessId) && isBossOrSuperAdmin(businessId);
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(memberId)
           && isValidMember(incoming())
           && incoming().uid == memberId
           && (
-            // Workspace owner bootstrap
             (isBusinessOwner(businessId) && memberId == request.auth.uid && incoming().role == 'super_admin')
-            // Super Admin can create any role
-            || (isSuperAdmin(businessId) && isBusinessOperational(businessId))
-            // Boss can create EMPLOYEE ONLY
-            || (isBoss(businessId) && isBusinessOperational(businessId) && incoming().role == 'employee')
+            || isSuperAdmin(businessId)
+            || (isBoss(businessId) && incoming().role == 'employee')
           );
         allow update: if isSignedIn()
           && isValidId(businessId)
@@ -689,26 +601,24 @@ service cloud.firestore {
           && (
             // Primary owner Super Admin can NEVER be demoted or deactivated
             (isSuperAdmin(businessId)
-              && isBusinessOperational(businessId)
               && (
                 memberId != get(businessPath(businessId)).data.ownerId
-                || (incoming().role == 'super_admin' && incoming().active == true)
+                || (incoming().role in ['super_admin', 'admin'] && incoming().active == true)
               )
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'username', 'email', 'phone', 'role',
                 'canAddTransactions', 'maxExpenseAmount', 'active',
                 'mustChangePassword', 'lastLoginAt'
               ]))
-            // Boss can update ONLY employee accounts (never change role above employee, never touch super_admin/boss!)
+            // Boss can update ONLY employee accounts (never elevate role)
             || (isBoss(businessId)
-              && isBusinessOperational(businessId)
               && canTargetMemberBeManagedByBoss(businessId, memberId)
               && incoming().role == 'employee'
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'phone', 'canAddTransactions', 'maxExpenseAmount',
                 'active', 'mustChangePassword'
               ]))
-            // Users can update ONLY their own lastLoginAt, mustChangePassword, username/displayName (never role/active/limits!)
+            // Users can update ONLY their own presentation, password flag, and lastLoginAt
             || (request.auth.uid == memberId
               && hasActiveMemberRecord(businessId)
               && incoming().role == existing().role
@@ -716,14 +626,13 @@ service cloud.firestore {
               && incoming().canAddTransactions == existing().canAddTransactions
               && incoming().maxExpenseAmount == existing().maxExpenseAmount
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'username', 'phone', 'mustChangePassword', 'lastLoginAt'
+                'displayName', 'phone', 'mustChangePassword', 'lastLoginAt'
               ]))
           );
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(memberId)
           && isSuperAdmin(businessId)
-          && isBusinessOperational(businessId)
           && memberId != get(businessPath(businessId)).data.ownerId;
       }
 
@@ -745,33 +654,24 @@ service cloud.firestore {
         allow update: if false;
       }
 
-      // Financial POS Transactions (cancelled records are permanently immutable)
+      // Financial POS Transactions (all active members read full dataset; cancelled records are permanently immutable)
       match /transactions/{transactionId} {
         allow get: if isSignedIn()
           && isValidId(businessId)
           && isValidId(transactionId)
-          && (
-            isBossOrSuperAdmin(businessId)
-            || (isActiveMember(businessId) && existing().createdByUid == request.auth.uid)
-          );
-        // Employees may only query their own transactions; Boss & Super Admin see all
+          && isActiveMember(businessId);
         allow list: if isSignedIn()
-          && (
-            isBossOrSuperAdmin(businessId)
-            || (isActiveMember(businessId) && resource.data.createdByUid == request.auth.uid)
-          );
+          && isValidId(businessId)
+          && isActiveMember(businessId);
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(transactionId)
-          && isBusinessOperational(businessId)
           && isValidTransaction(incoming(), businessId)
+          && 'paymentMethod' in incoming()
+          && isValidActivePaymentMethod(incoming().paymentMethod)
+          && (incoming().type != 'transfer' || isValidActivePaymentMethod(incoming().toPaymentMethod))
           && incoming().createdByUid == request.auth.uid
           && incoming().status == 'confirmed'
-          && (
-            (incoming().type == 'income' && isModuleEnabled(businessId, 'income'))
-            || (incoming().type == 'expense' && isModuleEnabled(businessId, 'expenses'))
-            || (incoming().type == 'transfer' && isModuleEnabled(businessId, 'transactions'))
-          )
           && (
             isSuperAdmin(businessId)
             || (
@@ -786,59 +686,165 @@ service cloud.firestore {
               && incoming().type in ['income', 'expense']
             )
           );
-        allow update: if isSignedIn()
-          && isValidId(businessId)
-          && isValidId(transactionId)
-          && isBusinessOperational(businessId)
-          && isValidTransaction(incoming(), businessId)
-          && existing().status == 'confirmed'
-          && incoming().businessId == existing().businessId
-          && incoming().createdByUid == existing().createdByUid
-          && incoming().txNumber == existing().txNumber
-          && incoming().createdAt == existing().createdAt
-          && (
-            // Super Admin can edit confirmed transactions or cancel them (cancelled is terminal)
-            isSuperAdmin(businessId)
-            // Boss can edit confirmed income/expense details (cannot cancel/reverse financial audit trail)
-            || (isBoss(businessId)
-              && incoming().status == 'confirmed'
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'amount', 'date', 'category', 'paymentMethod',
-                'customerId', 'customerName', 'description',
-                'updatedAt', 'updatedByName'
-              ]))
-          );
-        // Financial audit trail is immutable
+        allow update: if canUpdateTransaction(businessId, transactionId);
         allow delete: if false;
       }
 
-      // Business Customers Directory (Boss & Super Admin only, NO public access)
+      function isValidTransactionUpdateFields(data, prev, changed) {
+        return data.businessId == prev.businessId
+          && data.createdByUid == prev.createdByUid
+          && data.txNumber == prev.txNumber
+          && data.createdAt == prev.createdAt
+          && data.type in ['income', 'expense', 'transfer']
+          && data.status in ['confirmed', 'cancelled']
+          && isSafePosInt(data.amount)
+          && isValidIsoDateString(data.date)
+          && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+          && (!('paymentMethod' in data) || isValidPaymentMethod(data.paymentMethod))
+          && (!('toPaymentMethod' in data) || (data.type == 'transfer' && 'paymentMethod' in data && isValidPaymentMethod(data.toPaymentMethod) && data.toPaymentMethod != data.paymentMethod))
+          && (data.type != 'transfer' || ('paymentMethod' in data && 'toPaymentMethod' in data && data.toPaymentMethod != data.paymentMethod))
+          && (!('customerId' in changed) || data.customerId is string && data.customerId.size() <= 128)
+          && (!('customerName' in changed) || data.customerName is string && data.customerName.size() <= 140)
+          && (!('description' in changed) || data.description is string && data.description.size() <= 600)
+          && (!('updatedAt' in changed) || isValidIsoDateString(data.updatedAt))
+          && (!('updatedByUid' in changed) || data.updatedByUid == request.auth.uid)
+          && (!('updatedByName' in changed) || (data.updatedByName is string && data.updatedByName.size() <= 120))
+          && (!('cancelledByName' in changed) || (data.cancelledByName is string && data.cancelledByName.size() <= 120));
+      }
+
+      function canUpdateTransaction(businessId, transactionId) {
+        let data = incoming();
+        let prev = existing();
+        let changed = data.diff(prev).affectedKeys();
+        let mem = get(memberPath(businessId, request.auth.uid)).data;
+        let isOwnerUser = isBusinessOwner(businessId);
+        let role = exists(memberPath(businessId, request.auth.uid)) && mem.active == true ? mem.role : '';
+        let isAdmin = isOwnerUser || role in ['super_admin', 'admin'];
+
+        return isSignedIn()
+          && prev.status == 'confirmed'
+          && isValidId(businessId)
+          && isValidId(transactionId)
+          && isValidTransactionUpdateFields(data, prev, changed)
+          && (
+            // Cancel (soft-delete) confirmed transaction — preserves legacy missing/bank paymentMethod untouched
+            (data.status == 'cancelled'
+              && data.type == prev.type
+              && data.amount == prev.amount
+              && data.date == prev.date
+              && data.category == prev.category
+              && 'cancelledReason' in data
+              && data.cancelledReason is string
+              && data.cancelledReason.size() >= 3
+              && data.cancelledReason.size() <= 300
+              && 'cancelledAt' in data
+              && isValidIsoDateString(data.cancelledAt)
+              && data.cancelledByUid == request.auth.uid
+              && changed.hasOnly([
+                'status', 'cancelledReason', 'cancelledAt', 'cancelledByUid', 'cancelledByName'
+              ])
+              && (
+                isAdmin
+                || role in ['boss', 'cashier']
+                || (role == 'employee' && mem.canAddTransactions == true && prev.type in ['income', 'expense'])
+              ))
+            // Super Admin full edit of confirmed transaction (enforces active cash/card paymentMethod)
+            || (isAdmin
+              && data.status == 'confirmed'
+              && 'paymentMethod' in data
+              && isValidActivePaymentMethod(data.paymentMethod)
+              && (data.type != 'transfer' || isValidActivePaymentMethod(data.toPaymentMethod))
+              && data.updatedByUid == request.auth.uid
+              && changed.hasOnly([
+                'type', 'amount', 'date', 'category', 'paymentMethod', 'toPaymentMethod',
+                'customerId', 'customerName', 'description',
+                'updatedAt', 'updatedByUid', 'updatedByName'
+              ]))
+            // Boss or authorized Employee edit of confirmed transaction (enforces active cash/card + Boss expense limit)
+            || (data.status == 'confirmed'
+              && data.type == prev.type
+              && 'paymentMethod' in data
+              && isValidActivePaymentMethod(data.paymentMethod)
+              && data.updatedByUid == request.auth.uid
+              && changed.hasOnly([
+                'amount', 'date', 'category', 'paymentMethod',
+                'customerId', 'customerName', 'description',
+                'updatedAt', 'updatedByUid', 'updatedByName'
+              ])
+              && (
+                (role in ['boss', 'cashier']
+                  && (data.type != 'expense' || mem.maxExpenseAmount == 0 || data.amount <= mem.maxExpenseAmount))
+                || (role == 'employee' && mem.canAddTransactions == true && prev.type in ['income', 'expense'])
+              ))
+          );
+      }
+
+      // Business Customers Directory + Atomic Debt Ledger (Boss & Super Admin only)
       match /customers/{customerId} {
         allow get, list: if isSignedIn() && isBossOrSuperAdmin(businessId);
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
-          && isBusinessOperational(businessId)
-          && isModuleEnabled(businessId, 'customers')
           && isValidCustomer(incoming(), businessId)
           && incoming().createdByUid == request.auth.uid
           && isBossOrSuperAdmin(businessId);
         allow update: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
-          && isBusinessOperational(businessId)
-          && isModuleEnabled(businessId, 'customers')
           && isBossOrSuperAdmin(businessId)
           && isValidCustomer(incoming(), businessId)
           && incoming().businessId == existing().businessId
           && incoming().createdByUid == existing().createdByUid
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'note']);
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'note',
+            'totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount', 'updatedAt'
+          ]);
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
-          && isBusinessOperational(businessId)
-          && isSuperAdmin(businessId);
+          && isSuperAdmin(businessId)
+          && (!('debtBalance' in existing()) || existing().debtBalance == 0);
+
+        match /debtEntries/{entryId} {
+          allow get, list: if isSignedIn() && isValidId(businessId) && isBossOrSuperAdmin(businessId);
+          allow create: if isSignedIn()
+            && isValidId(businessId)
+            && isValidId(customerId)
+            && isValidId(entryId)
+            && isBossOrSuperAdmin(businessId)
+            && isValidCustomerDebtEntry(incoming(), businessId, customerId)
+            && (incoming().type != 'payment' || ('paymentMethod' in incoming() && isValidActivePaymentMethod(incoming().paymentMethod)))
+            && incoming().createdByUid == request.auth.uid
+            && incoming().status == 'confirmed';
+          allow update: if isSignedIn()
+            && isValidId(businessId)
+            && isValidId(customerId)
+            && isValidId(entryId)
+            && isSuperAdmin(businessId)
+            && isValidCustomerDebtEntry(incoming(), businessId, customerId)
+            && existing().status == 'confirmed'
+            && incoming().status == 'cancelled'
+            && incoming().businessId == existing().businessId
+            && incoming().customerId == existing().customerId
+            && incoming().type == existing().type
+            && incoming().amount == existing().amount
+            && incoming().date == existing().date
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && 'cancelledReason' in incoming()
+            && incoming().cancelledReason is string
+            && incoming().cancelledReason.size() >= 3
+            && incoming().cancelledReason.size() <= 300
+            && 'cancelledAt' in incoming()
+            && isValidIsoDateString(incoming().cancelledAt)
+            && 'cancelledByUid' in incoming()
+            && incoming().cancelledByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelledReason', 'cancelledAt', 'cancelledByUid', 'cancelledByName'
+            ]);
+          allow delete: if false;
+        }
       }
 
       // Daily Employee Work Reports
@@ -858,8 +864,6 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(reportId)
-          && isBusinessOperational(businessId)
-          && isModuleEnabled(businessId, 'employee_reports')
           && isActiveMember(businessId)
           && isValidEmployeeReport(incoming(), businessId)
           && incoming().employeeUid == request.auth.uid
@@ -867,19 +871,16 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(businessId)
           && isValidId(reportId)
-          && isBusinessOperational(businessId)
           && isValidEmployeeReport(incoming(), businessId)
           && incoming().employeeUid == existing().employeeUid
           && incoming().businessId == existing().businessId
           && incoming().createdAt == existing().createdAt
           && (
-            // Boss & Super Admin can review, approve, reject, add comments
             (isBossOrSuperAdmin(businessId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'status', 'reviewComment', 'rejectionReason',
                 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'updatedAt'
               ]))
-            // Employee can ONLY edit their own report while NOT approved
             || (isActiveMember(businessId)
               && existing().employeeUid == request.auth.uid
               && existing().status != 'tasdiqlandi'
@@ -891,11 +892,10 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(reportId)
-          && isBusinessOperational(businessId)
           && isSuperAdmin(businessId);
       }
 
-      // Append-only Audit Logs
+      // Append-only Immutable Audit Logs
       match /auditLogs/{logId} {
         allow get, list: if isSignedIn() && isSuperAdmin(businessId);
         allow create: if isSignedIn()
@@ -903,10 +903,7 @@ service cloud.firestore {
           && isValidId(logId)
           && isActiveMember(businessId)
           && isValidAuditLog(incoming(), businessId)
-          && (
-            (isBusinessOwner(businessId) && incoming().actorRole == 'super_admin')
-            || (hasActiveMemberRecord(businessId) && incoming().actorRole == memberRole(businessId))
-          );
+          && actorRoleMatchesMember(businessId, incoming().actorRole);
         allow update, delete: if false;
       }
 
@@ -927,14 +924,12 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(notificationId)
-          && isBusinessOperational(businessId)
           && isBossOrSuperAdmin(businessId)
           && isValidNotification(incoming(), businessId);
         allow update: if false;
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(notificationId)
-          && isBusinessOperational(businessId)
           && isBossOrSuperAdmin(businessId);
       }
     }

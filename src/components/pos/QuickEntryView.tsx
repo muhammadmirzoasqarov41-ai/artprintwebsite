@@ -1,18 +1,24 @@
 "use client";
 
 import * as React from 'react';
-import { Printer, Eye, Plus } from 'lucide-react';
+import { Banknote, CreditCard, Eye, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { CatLoader } from '@/components/pos/CatLoader';
 import { AppShell } from '@/components/pos/AppShell';
 import { ReceiptPrintModal } from '@/components/pos/ReceiptPrintModal';
+import { TransactionCancelDialog } from '@/components/pos/TransactionCancelDialog';
 import { TransactionDetailModal } from '@/components/pos/TransactionDetailModal';
 import { TransactionFormModal } from '@/components/pos/TransactionFormModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { type PosTransaction } from '@/types';
-import { formatUzs, toIntUzs } from '@/lib/currencyUtils';
+import {
+  formatPaymentMethodLabel,
+  type EntryPaymentMethod,
+  type PosTransaction,
+} from '@/types';
+import { formatUzs, parseStrictIntUzs } from '@/lib/currencyUtils';
+import { generateIdempotencyKey, isValidEntryPaymentMethod } from '@/lib/accounting';
 import { formatDateTimeUz } from '@/lib/dateUtils';
 import { usePosData } from '@/contexts/PosDataContext';
 
@@ -27,6 +33,8 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
     canAddIncome,
     canAddExpense,
     canManageCustomers,
+    canEditTransaction,
+    canCancelTransaction,
     maxExpenseLimit,
     summary,
   } = usePosData();
@@ -35,10 +43,12 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
   const allowed = isIncome ? canAddIncome : canAddExpense;
 
   const [amountRaw, setAmountRaw] = React.useState('');
+  const [paymentMethod, setPaymentMethod] = React.useState<EntryPaymentMethod | ''>('');
   const [customerId, setCustomerId] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const idempotencyKeyRef = React.useRef<string>(generateIdempotencyKey('tx'));
 
   // Quick customer add
   const [showNewCustomer, setShowNewCustomer] = React.useState(false);
@@ -49,18 +59,24 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
   const [receiptTx, setReceiptTx] = React.useState<PosTransaction | null>(null);
   const [detailTx, setDetailTx] = React.useState<PosTransaction | null>(null);
   const [editTx, setEditTx] = React.useState<PosTransaction | null>(null);
+  const [cancelTx, setCancelTx] = React.useState<PosTransaction | null>(null);
 
   const recentList = React.useMemo(
     () => transactions.filter((t) => t.type === mode).slice(0, 12),
     [transactions, mode]
   );
 
-  const parsedAmount = toIntUzs(amountRaw);
+  const strictAmount = parseStrictIntUzs(amountRaw, { positive: true });
+  const parsedAmount = strictAmount.ok ? strictAmount.value : 0;
 
   const handleSave = async (printAfter: boolean) => {
     if (!allowed) return;
-    if (parsedAmount <= 0) {
-      setFormError("Iltimos, musbat butun summa kiriting (UZS).");
+    if (!strictAmount.ok) {
+      setFormError(strictAmount.error);
+      return;
+    }
+    if (!isValidEntryPaymentMethod(paymentMethod)) {
+      setFormError("To'lov turini tanlang: Naqd pul yoki Karta.");
       return;
     }
     if (!isIncome && maxExpenseLimit > 0 && parsedAmount > maxExpenseLimit) {
@@ -73,18 +89,23 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
     setFormError(null);
     setSubmitting(true);
     try {
-      const created = await addTransaction({
-        type: mode,
-        amount: parsedAmount,
-        date: new Date().toISOString(),
-        category: isIncome ? 'Kirim' : 'Chiqim',
-        paymentMethod: 'cash',
-        customerId: isIncome && selectedCustomer ? selectedCustomer.id : undefined,
-        customerName: isIncome && selectedCustomer ? selectedCustomer.name : undefined,
-        description: description.trim(),
-      });
+      const created = await addTransaction(
+        {
+          type: mode,
+          amount: parsedAmount,
+          date: new Date().toISOString(),
+          category: isIncome ? 'Kirim' : 'Chiqim',
+          paymentMethod,
+          customerId: isIncome && selectedCustomer ? selectedCustomer.id : undefined,
+          customerName: isIncome && selectedCustomer ? selectedCustomer.name : undefined,
+          description: description.trim(),
+        },
+        { idempotencyKey: idempotencyKeyRef.current }
+      );
       if (created) {
+        idempotencyKeyRef.current = generateIdempotencyKey('tx');
         setAmountRaw('');
+        setPaymentMethod('');
         setDescription('');
         setCustomerId('');
         if (isIncome && printAfter) setReceiptTx(created);
@@ -120,8 +141,8 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
               </h2>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {isIncome
-                  ? "Summani kiriting va kerak bo'lsa chek chop eting."
-                  : "Xarajat summasi va ixtiyoriy izohni kiriting."}
+                  ? "Summa va to'lov turini tanlang, kerak bo'lsa chek chop eting."
+                  : "Xarajat summasi va to'lov turini (Naqd/Karta) tanlang."}
               </p>
             </div>
             <div className="text-right shrink-0">
@@ -188,6 +209,54 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                 )}
               </div>
 
+              {/* Mandatory Payment Method Selector */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label>
+                    To&apos;lov turi <span className="text-red-500">*</span>
+                  </Label>
+                  {!paymentMethod && (
+                    <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                      Tanlash majburiy
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('cash');
+                      setFormError(null);
+                    }}
+                    aria-pressed={paymentMethod === 'cash'}
+                    className={`flex items-center justify-center gap-2 h-11 rounded-lg border text-sm font-medium transition-colors ${
+                      paymentMethod === 'cash'
+                        ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    <Banknote className="h-4 w-4" />
+                    Naqd pul
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('card');
+                      setFormError(null);
+                    }}
+                    aria-pressed={paymentMethod === 'card'}
+                    className={`flex items-center justify-center gap-2 h-11 rounded-lg border text-sm font-medium transition-colors ${
+                      paymentMethod === 'card'
+                        ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    <CreditCard className="h-4 w-4" />
+                    Karta
+                  </button>
+                </div>
+              </div>
+
               {/* Customer (Income only, optional) */}
               {isIncome && (
                 <div className="space-y-1.5">
@@ -235,7 +304,8 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                       <option value="">Umumiy mijoz (tanlanmagan)</option>
                       {customers.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name}{c.phone ? ` — ${c.phone}` : ''}
+                          {c.name}
+                          {c.phone ? ` — ${c.phone}` : ''}
                         </option>
                       ))}
                     </select>
@@ -268,7 +338,7 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
                   <Button
                     type="button"
-                    disabled={submitting}
+                    disabled={submitting || !paymentMethod}
                     onClick={() => handleSave(true)}
                     className="h-11 font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-2"
                   >
@@ -278,7 +348,7 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={submitting}
+                    disabled={submitting || !paymentMethod}
                     onClick={() => handleSave(false)}
                     className="h-11 font-medium"
                   >
@@ -289,7 +359,7 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                 <div className="pt-2">
                   <Button
                     type="button"
-                    disabled={submitting}
+                    disabled={submitting || !paymentMethod}
                     onClick={() => handleSave(false)}
                     className="w-full h-11 font-semibold bg-red-600 hover:bg-red-700 text-white gap-2"
                   >
@@ -329,65 +399,100 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                   <tr className="border-b border-border bg-muted/40 text-left text-xs font-semibold text-muted-foreground">
                     <th className="py-3 px-4 whitespace-nowrap">Sana</th>
                     <th className="py-3 px-4">Izoh</th>
+                    <th className="py-3 px-4 whitespace-nowrap">To&apos;lov</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Summa</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Amallar</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {recentList.map((tx) => (
-                    <tr
-                      key={tx.id}
-                      className={`hover:bg-muted/30 transition-colors ${
-                        tx.status === 'cancelled' ? 'opacity-55' : ''
-                      }`}
-                    >
-                      <td className="py-3 px-4 text-xs font-mono tabular-nums whitespace-nowrap text-muted-foreground">
-                        {formatDateTimeUz(tx.date)}
-                      </td>
-                      <td className="py-3 px-4 max-w-[260px]">
-                        <div className="font-medium text-foreground truncate">
-                          {tx.customerName || tx.description || (isIncome ? 'Kirim' : 'Chiqim')}
-                        </div>
-                        {tx.customerName && tx.description && (
-                          <div className="text-xs text-muted-foreground truncate">{tx.description}</div>
-                        )}
-                      </td>
-                      <td
-                        className={`py-3 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
-                          tx.status === 'cancelled'
-                            ? 'line-through text-muted-foreground'
-                            : isIncome
-                              ? 'text-emerald-600'
-                              : 'text-red-600'
+                  {recentList.map((tx) => {
+                    const isMissing = !tx.paymentMethod || tx.paymentMethod === 'bank';
+                    return (
+                      <tr
+                        key={tx.id}
+                        className={`hover:bg-muted/30 transition-colors ${
+                          tx.status === 'cancelled' ? 'opacity-55' : ''
                         }`}
                       >
-                        {isIncome ? '+' : '-'}
-                        {formatUzs(tx.amount)}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setDetailTx(tx)}
-                            className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
-                            title="Batafsil"
+                        <td className="py-3 px-4 text-xs font-mono tabular-nums whitespace-nowrap text-muted-foreground">
+                          {formatDateTimeUz(tx.date)}
+                        </td>
+                        <td className="py-3 px-4 max-w-[220px]">
+                          <div className="font-medium text-foreground truncate">
+                            {tx.customerName || tx.description || (isIncome ? 'Kirim' : 'Chiqim')}
+                          </div>
+                          {tx.customerName && tx.description && (
+                            <div className="text-xs text-muted-foreground truncate">{tx.description}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          <span
+                            className={
+                              isMissing
+                                ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                : 'text-muted-foreground'
+                            }
                           >
-                            <Eye className="h-4 w-4" />
-                          </button>
-                          {isIncome && (
+                            {formatPaymentMethodLabel(tx.paymentMethod)}
+                          </span>
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                            tx.status === 'cancelled'
+                              ? 'line-through text-muted-foreground'
+                              : isIncome
+                                ? 'text-emerald-600'
+                                : 'text-red-600'
+                          }`}
+                        >
+                          {isIncome ? '+' : '-'}
+                          {formatUzs(tx.amount)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-0.5">
                             <button
                               type="button"
-                              onClick={() => setReceiptTx(tx)}
+                              onClick={() => setDetailTx(tx)}
                               className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
-                              title="Chek chop etish"
+                              title="Batafsil"
                             >
-                              <Printer className="h-4 w-4" />
+                              <Eye className="h-4 w-4" />
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            {isIncome && (
+                              <button
+                                type="button"
+                                onClick={() => setReceiptTx(tx)}
+                                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+                                title="Chek chop etish"
+                              >
+                                <Printer className="h-4 w-4" />
+                              </button>
+                            )}
+                            {canEditTransaction && tx.status === 'confirmed' && (
+                              <button
+                                type="button"
+                                onClick={() => setEditTx(tx)}
+                                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+                                title="Tahrirlash"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                            )}
+                            {canCancelTransaction && tx.status === 'confirmed' && (
+                              <button
+                                type="button"
+                                onClick={() => setCancelTx(tx)}
+                                className="p-1.5 rounded-md text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                title="Bekor qilish"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -412,6 +517,11 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
         open={Boolean(editTx)}
         onOpenChange={(o) => !o && setEditTx(null)}
         editingTransaction={editTx}
+      />
+      <TransactionCancelDialog
+        open={Boolean(cancelTx)}
+        onOpenChange={(o) => !o && setCancelTx(null)}
+        transaction={cancelTx}
       />
     </AppShell>
   );

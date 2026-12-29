@@ -7,15 +7,19 @@ import {
   Printer,
   Eye,
   Pencil,
+  Trash2,
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import { AppShell } from '@/components/pos/AppShell';
 import { AccessDenied } from '@/components/pos/AccessDenied';
+import { TransactionCancelDialog } from '@/components/pos/TransactionCancelDialog';
 import { TransactionFormModal } from '@/components/pos/TransactionFormModal';
 import { TransactionDetailModal } from '@/components/pos/TransactionDetailModal';
 import { ReceiptPrintModal } from '@/components/pos/ReceiptPrintModal';
@@ -24,7 +28,8 @@ import { Input } from '@/components/ui/input';
 import { usePosData } from '@/contexts/PosDataContext';
 import { useAlert } from '@/contexts/AlertContext';
 import {
-  PAYMENT_METHOD_LABELS,
+  formatPaymentMethodLabel,
+  MISSING_PAYMENT_METHOD_LABEL,
   PAYMENT_METHODS,
   TRANSACTION_TYPE_LABELS,
   type PosTransaction,
@@ -42,20 +47,29 @@ export default function TransactionsPage() {
   const {
     business,
     transactions,
+    summary,
+    ledgerAggregate,
+    ledgerInitialized,
+    hasMoreTransactions,
+    loadingMoreTransactions,
+    loadMoreTransactions,
+    fetchRangeTransactions,
     canAddIncome,
     canAddExpense,
     canAddTransfer,
     canViewFullFinance,
     canEditTransaction,
+    canCancelTransaction,
   } = usePosData();
   const { success, info } = useAlert();
+  const [exportingFull, setExportingFull] = React.useState(false);
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [dateFrom, setDateFrom] = React.useState('');
   const [dateTo, setDateTo] = React.useState('');
   const [filterType, setFilterType] = React.useState<'all' | TransactionType>('all');
   const [filterCategory, setFilterCategory] = React.useState('all');
-  const [filterMethod, setFilterMethod] = React.useState<'all' | 'cash' | 'card' | 'bank'>('all');
+  const [filterMethod, setFilterMethod] = React.useState<'all' | 'cash' | 'card' | 'bank' | 'missing'>('all');
   const [filterStatus, setFilterStatus] = React.useState<'all' | 'confirmed' | 'cancelled'>('all');
   const [sortBy, setSortBy] = React.useState<SortOption>('date-desc');
   const [page, setPage] = React.useState(1);
@@ -65,6 +79,7 @@ export default function TransactionsPage() {
   const [editingTx, setEditingTx] = React.useState<PosTransaction | null>(null);
   const [detailTx, setDetailTx] = React.useState<PosTransaction | null>(null);
   const [receiptTx, setReceiptTx] = React.useState<PosTransaction | null>(null);
+  const [cancelTx, setCancelTx] = React.useState<PosTransaction | null>(null);
 
   const allCategoriesList = React.useMemo(() => {
     const set = new Set<string>([
@@ -85,7 +100,11 @@ export default function TransactionsPage() {
     const result = transactions.filter((tx) => {
       if (filterType !== 'all' && tx.type !== filterType) return false;
       if (filterCategory !== 'all' && tx.category !== filterCategory) return false;
-      if (filterMethod !== 'all' && tx.paymentMethod !== filterMethod && tx.toPaymentMethod !== filterMethod) return false;
+      if (filterMethod === 'missing') {
+        if (tx.paymentMethod) return false;
+      } else if (filterMethod !== 'all' && tx.paymentMethod !== filterMethod && tx.toPaymentMethod !== filterMethod) {
+        return false;
+      }
       if (filterStatus !== 'all' && tx.status !== filterStatus) return false;
       const ms = new Date(tx.date).getTime();
       if (startMs !== null && ms < startMs) return false;
@@ -136,22 +155,61 @@ export default function TransactionsPage() {
     setSortBy('date-desc');
   };
 
-  const handleExportCsv = () => {
-    if (filtered.length === 0) {
+  const resolveExportRows = async () => {
+    if (!hasMoreTransactions) return filtered;
+    const q = searchQuery.trim().toLowerCase();
+    const rawFrom = dateFrom && dateTo && dateFrom > dateTo ? dateTo : dateFrom;
+    const rawTo = dateFrom && dateTo && dateFrom > dateTo ? dateFrom : dateTo;
+    const startIso = rawFrom ? tashkentStartOfDay(rawFrom).toISOString() : undefined;
+    const endIso = rawTo ? tashkentEndOfDay(rawTo).toISOString() : undefined;
+    setExportingFull(true);
+    try {
+      const fullList = await fetchRangeTransactions(startIso, endIso);
+      const result = fullList.filter((tx) => {
+        if (filterType !== 'all' && tx.type !== filterType) return false;
+        if (filterCategory !== 'all' && tx.category !== filterCategory) return false;
+        if (filterMethod === 'missing') {
+          if (tx.paymentMethod) return false;
+        } else if (filterMethod !== 'all' && tx.paymentMethod !== filterMethod && tx.toPaymentMethod !== filterMethod) {
+          return false;
+        }
+        if (filterStatus !== 'all' && tx.status !== filterStatus) return false;
+        if (q) {
+          const hay = `${tx.txNumber} ${tx.description || ''} ${tx.category} ${tx.customerName || ''} ${tx.createdByName}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      result.sort((a, b) => {
+        if (sortBy === 'date-asc') return new Date(a.date).getTime() - new Date(b.date).getTime();
+        if (sortBy === 'amount-desc') return toIntUzs(b.amount) - toIntUzs(a.amount);
+        if (sortBy === 'amount-asc') return toIntUzs(a.amount) - toIntUzs(b.amount);
+        return new Date(b.date).getTime() - new Date(a.date).getTime();
+      });
+      return result;
+    } finally {
+      setExportingFull(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    const rows = await resolveExportRows();
+    if (rows.length === 0) {
       info("Eksport qilish uchun yozuvlar yo'q.", "Ma'lumot yo'q");
       return;
     }
-    exportTransactionsToCsv(filtered);
-    success(`${filtered.length} ta yozuv CSV faylga yuklandi.`, 'Tayyor');
+    exportTransactionsToCsv(rows);
+    success(`${rows.length} ta yozuv CSV faylga yuklandi.`, 'Tayyor');
   };
 
   const handleExportExcel = async () => {
-    if (filtered.length === 0) {
+    const rows = await resolveExportRows();
+    if (rows.length === 0) {
       info("Eksport qilish uchun yozuvlar yo'q.", "Ma'lumot yo'q");
       return;
     }
-    await exportTransactionsToExcel(filtered);
-    success(`${filtered.length} ta yozuv Excel faylga yuklandi.`, 'Tayyor');
+    await exportTransactionsToExcel(rows);
+    success(`${rows.length} ta yozuv Excel faylga yuklandi.`, 'Tayyor');
   };
 
   const handlePrintReport = () => {
@@ -260,7 +318,7 @@ export default function TransactionsPage() {
             </select>
             <select
               value={filterMethod}
-              onChange={(e) => setFilterMethod(e.target.value as 'all' | 'cash' | 'card' | 'bank')}
+              onChange={(e) => setFilterMethod(e.target.value as 'all' | 'cash' | 'card' | 'bank' | 'missing')}
               className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
             >
               <option value="all">Barcha to&apos;lov usullari</option>
@@ -269,6 +327,7 @@ export default function TransactionsPage() {
                   {pm.label}
                 </option>
               ))}
+              <option value="missing">{MISSING_PAYMENT_METHOD_LABEL}</option>
             </select>
             <select
               value={sortBy}
@@ -300,12 +359,12 @@ export default function TransactionsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={handleExportExcel} className="h-8 gap-1.5 text-xs">
-                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              <Button variant="outline" size="sm" disabled={exportingFull} onClick={handleExportExcel} className="h-8 gap-1.5 text-xs">
+                {exportingFull ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />}
                 Excel
               </Button>
-              <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-8 gap-1.5 text-xs">
-                <Download className="h-3.5 w-3.5" />
+              <Button variant="outline" size="sm" disabled={exportingFull} onClick={handleExportCsv} className="h-8 gap-1.5 text-xs">
+                {exportingFull ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                 CSV
               </Button>
               <Button variant="outline" size="sm" onClick={handlePrintReport} className="h-8 gap-1.5 text-xs">
@@ -342,6 +401,28 @@ export default function TransactionsPage() {
           </div>
         </div>
 
+        {/* Legacy missing paymentMethod warning banner */}
+        {summary.missingPaymentMethodCount > 0 && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                <strong>{summary.missingPaymentMethodCount} ta</strong> eski tranzaksiyada to&apos;lov turi ko&apos;rsatilmagan.
+                Ular naqd yoki karta balansiga avtomatik qo&apos;shilmagan.
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setFilterMethod('missing')}
+              className="h-7 text-xs border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+            >
+              Ko&apos;rish va tuzatish
+            </Button>
+          </div>
+        )}
+
         {/* Ledger Table */}
         <section className="print-report-area bg-card border border-border rounded-xl shadow-sm overflow-hidden">
           {paginated.length === 0 ? (
@@ -360,6 +441,7 @@ export default function TransactionsPage() {
                     <th className="py-3 px-3 text-right whitespace-nowrap">Kirim</th>
                     <th className="py-3 px-3 text-right whitespace-nowrap">Chiqim</th>
                     <th className="py-3 px-3 whitespace-nowrap">To&apos;lov usuli</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Holat</th>
                     <th className="py-3 px-3 whitespace-nowrap">Kiritgan xodim</th>
                     <th className="no-print py-3 px-3 text-right whitespace-nowrap">Amallar</th>
                   </tr>
@@ -368,10 +450,11 @@ export default function TransactionsPage() {
                   {paginated.map((tx) => {
                     const isCancelled = tx.status === 'cancelled';
                     const isTransfer = tx.type === 'transfer';
+                    const isLegacyMissing = !tx.paymentMethod || tx.paymentMethod === 'bank';
                     const methodDisplay =
                       isTransfer && tx.toPaymentMethod
-                        ? `${PAYMENT_METHOD_LABELS[tx.paymentMethod]} → ${PAYMENT_METHOD_LABELS[tx.toPaymentMethod]}`
-                        : PAYMENT_METHOD_LABELS[tx.paymentMethod];
+                        ? `${formatPaymentMethodLabel(tx.paymentMethod)} → ${formatPaymentMethodLabel(tx.toPaymentMethod)}`
+                        : formatPaymentMethodLabel(tx.paymentMethod);
 
                     return (
                       <tr
@@ -387,7 +470,6 @@ export default function TransactionsPage() {
                         <td className="py-2.5 px-3 max-w-[220px]">
                           <div className="font-medium text-foreground truncate">
                             {tx.description || tx.customerName || TRANSACTION_TYPE_LABELS[tx.type]}
-                            {isCancelled ? ' (bekor)' : ''}
                           </div>
                           {tx.customerName && tx.description && (
                             <div className="text-[11px] text-muted-foreground truncate">{tx.customerName}</div>
@@ -414,8 +496,27 @@ export default function TransactionsPage() {
                         >
                           {tx.type === 'expense' ? formatUzs(tx.amount) : isTransfer ? `${formatUzs(tx.amount)} (o'tkazma)` : '—'}
                         </td>
-                        <td className="py-2.5 px-3 text-xs text-muted-foreground whitespace-nowrap">
-                          {methodDisplay}
+                        <td className="py-2.5 px-3 text-xs whitespace-nowrap">
+                          <span
+                            className={
+                              isLegacyMissing
+                                ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                : 'text-muted-foreground'
+                            }
+                          >
+                            {methodDisplay}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-xs whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                              isCancelled
+                                ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            }`}
+                          >
+                            {isCancelled ? 'Bekor qilingan' : 'Tasdiqlangan'}
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 text-xs text-muted-foreground whitespace-nowrap">
                           {tx.createdByName}
@@ -452,6 +553,16 @@ export default function TransactionsPage() {
                                 <Pencil className="h-4 w-4" />
                               </button>
                             )}
+                            {canCancelTransaction && !isCancelled && (
+                              <button
+                                type="button"
+                                onClick={() => setCancelTx(tx)}
+                                className="p-1.5 rounded-md text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                title="Bekor qilish"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -462,34 +573,51 @@ export default function TransactionsPage() {
             </div>
           )}
 
-          {/* Pagination */}
-          {filtered.length > PAGE_SIZE && (
-            <div className="no-print px-4 py-3 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
+          {/* Pagination & Cursor History Loader */}
+          {(filtered.length > PAGE_SIZE || hasMoreTransactions) && (
+            <div className="no-print px-4 py-3 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>
-                {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filtered.length)} / jami {filtered.length} ta
+                {filtered.length > 0 ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)} / yuklangan ${filtered.length} ta` : '0 ta'}
+                {ledgerInitialized && ledgerAggregate ? ` (bazada jami ${ledgerAggregate.totalCount.toLocaleString('ru-RU')} ta)` : ''}
               </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-2"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <span className="px-2 font-mono font-semibold text-foreground">
-                  {page} / {totalPages}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-2"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {hasMoreTransactions && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-3 text-xs gap-1.5"
+                    disabled={loadingMoreTransactions}
+                    onClick={() => void loadMoreTransactions()}
+                  >
+                    {loadingMoreTransactions && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {loadingMoreTransactions ? 'Yuklanmoqda...' : 'Yana yuklash'}
+                  </Button>
+                )}
+                {filtered.length > PAGE_SIZE && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 px-2"
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => p - 1)}
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <span className="px-2 font-mono font-semibold text-foreground">
+                      {page} / {totalPages}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 px-2"
+                      disabled={page >= totalPages}
+                      onClick={() => setPage((p) => p + 1)}
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -523,6 +651,11 @@ export default function TransactionsPage() {
         open={Boolean(receiptTx)}
         onOpenChange={(o) => !o && setReceiptTx(null)}
         transaction={receiptTx}
+      />
+      <TransactionCancelDialog
+        open={Boolean(cancelTx)}
+        onOpenChange={(o) => !o && setCancelTx(null)}
+        transaction={cancelTx}
       />
     </AppShell>
   );

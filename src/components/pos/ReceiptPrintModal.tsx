@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { PAYMENT_METHOD_LABELS, TRANSACTION_TYPE_LABELS, type PosTransaction } from '@/types';
+import { formatPaymentMethodLabel, TRANSACTION_TYPE_LABELS, type PosTransaction } from '@/types';
 import { formatUzs } from '@/lib/currencyUtils';
 import { formatDateTimeUz } from '@/lib/dateUtils';
 import { usePosData } from '@/contexts/PosDataContext';
@@ -38,8 +38,8 @@ export function ReceiptPrintModal({ open, onOpenChange, transaction }: ReceiptPr
   const isExpense = transaction.type === 'expense';
   const paymentDisplay =
     transaction.type === 'transfer' && transaction.toPaymentMethod
-      ? `${PAYMENT_METHOD_LABELS[transaction.paymentMethod]} → ${PAYMENT_METHOD_LABELS[transaction.toPaymentMethod]}`
-      : PAYMENT_METHOD_LABELS[transaction.paymentMethod];
+      ? `${formatPaymentMethodLabel(transaction.paymentMethod)} → ${formatPaymentMethodLabel(transaction.toPaymentMethod)}`
+      : formatPaymentMethodLabel(transaction.paymentMethod);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

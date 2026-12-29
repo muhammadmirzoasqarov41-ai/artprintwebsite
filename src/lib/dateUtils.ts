@@ -1,6 +1,6 @@
 export const TASHKENT_TZ = 'Asia/Tashkent';
 
-export type DatePreset = 'today' | 'yesterday' | 'week' | 'month' | 'custom' | 'all';
+export type DatePreset = 'today' | 'yesterday' | 'week' | 'month' | 'year' | 'custom' | 'all';
 
 const dateFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: TASHKENT_TZ,
@@ -226,6 +226,22 @@ export function getPresetDateRange(
     };
   }
 
+  if (preset === 'year') {
+    const [y] = todayKey.split('-').map(Number);
+    const startKey = `${y}-01-01`;
+    const endKey = `${y}-12-31`;
+    const prevStartKey = `${y - 1}-01-01`;
+    const prevEndKey = `${y - 1}-12-31`;
+    return {
+      start: tashkentStartOfDay(startKey),
+      end: tashkentEndOfDay(endKey),
+      prevStart: tashkentStartOfDay(prevStartKey),
+      prevEnd: tashkentEndOfDay(prevEndKey),
+      startKey,
+      endKey,
+    };
+  }
+
   // custom
   const rawStart = customStart || todayKey;
   const rawEnd = customEnd || rawStart;
@@ -246,8 +262,14 @@ export function getPresetDateRange(
   };
 }
 
+export function isValidDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T12:00:00+05:00`);
+  return !Number.isNaN(d.getTime()) && toTashkentDateKey(d) === value;
+}
+
 export function buildIsoFromTashkentInput(dateKey: string, timeStr?: string): string {
-  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : toTashkentDateKey(new Date());
+  const safeDate = isValidDateKey(dateKey) ? dateKey : toTashkentDateKey(new Date());
   const safeTime = timeStr && /^\d{2}:\d{2}$/.test(timeStr) ? timeStr : formatTimeUz(new Date());
   return new Date(`${safeDate}T${safeTime}:00+05:00`).toISOString();
 }

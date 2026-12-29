@@ -1,4 +1,4 @@
-import { PAYMENT_METHOD_LABELS, TRANSACTION_TYPE_LABELS, type PosTransaction } from '@/types';
+import { formatPaymentMethodLabel, TRANSACTION_TYPE_LABELS, type PosTransaction } from '@/types';
 import { toIntUzs } from '@/lib/currencyUtils';
 import { formatDateTimeUz, toTashkentDateKey } from '@/lib/dateUtils';
 
@@ -58,8 +58,8 @@ export function exportTransactionsToCsv(
     const amt = toIntUzs(tx.amount);
     const methodLabel =
       tx.type === 'transfer' && tx.toPaymentMethod
-        ? `${PAYMENT_METHOD_LABELS[tx.paymentMethod]} → ${PAYMENT_METHOD_LABELS[tx.toPaymentMethod]}`
-        : PAYMENT_METHOD_LABELS[tx.paymentMethod];
+        ? `${formatPaymentMethodLabel(tx.paymentMethod)} → ${formatPaymentMethodLabel(tx.toPaymentMethod)}`
+        : formatPaymentMethodLabel(tx.paymentMethod);
 
     return [
       csvEscape(tx.txNumber),
@@ -98,7 +98,7 @@ export async function exportTransactionsToExcel(
 ): Promise<void> {
   const ExcelJS = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'AnjurXKassa / ARTPRINT';
+  workbook.creator = 'ARTPRINT';
   workbook.created = new Date();
 
   const sheet = workbook.addWorksheet('Tranzaksiyalar');
@@ -129,8 +129,8 @@ export async function exportTransactionsToExcel(
     const amt = toIntUzs(tx.amount);
     const methodLabel =
       tx.type === 'transfer' && tx.toPaymentMethod
-        ? `${PAYMENT_METHOD_LABELS[tx.paymentMethod]} → ${PAYMENT_METHOD_LABELS[tx.toPaymentMethod]}`
-        : PAYMENT_METHOD_LABELS[tx.paymentMethod];
+        ? `${formatPaymentMethodLabel(tx.paymentMethod)} → ${formatPaymentMethodLabel(tx.toPaymentMethod)}`
+        : formatPaymentMethodLabel(tx.paymentMethod);
 
     sheet.addRow({
       id: sanitizeSpreadsheetText(tx.txNumber),
@@ -165,7 +165,7 @@ export async function exportSummaryRowsToExcel(
 ): Promise<void> {
   const ExcelJS = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'AnjurXKassa / ARTPRINT';
+  workbook.creator = 'ARTPRINT';
   workbook.created = new Date();
 
   const sheet = workbook.addWorksheet(normalizeSheetName(sheetName));

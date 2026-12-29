@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { PAYMENT_METHOD_LABELS, TRANSACTION_TYPE_LABELS, type PosTransaction } from '@/types';
+import { formatPaymentMethodLabel, TRANSACTION_TYPE_LABELS, type PosTransaction } from '@/types';
 import { formatUzs } from '@/lib/currencyUtils';
 import { formatDateTimeUz } from '@/lib/dateUtils';
 import { usePosData } from '@/contexts/PosDataContext';
@@ -50,10 +50,11 @@ export function TransactionDetailModal({
 
   const isIncome = transaction.type === 'income';
   const isExpense = transaction.type === 'expense';
+  const isLegacyMissing = !transaction.paymentMethod || transaction.paymentMethod === 'bank';
   const methodDisplay =
     transaction.type === 'transfer' && transaction.toPaymentMethod
-      ? `${PAYMENT_METHOD_LABELS[transaction.paymentMethod]} → ${PAYMENT_METHOD_LABELS[transaction.toPaymentMethod]}`
-      : PAYMENT_METHOD_LABELS[transaction.paymentMethod];
+      ? `${formatPaymentMethodLabel(transaction.paymentMethod)} → ${formatPaymentMethodLabel(transaction.toPaymentMethod)}`
+      : formatPaymentMethodLabel(transaction.paymentMethod);
 
   const handleConfirmCancel = async () => {
     setBusy(true);
@@ -111,7 +112,13 @@ export function TransactionDetailModal({
             </div>
             <div className="py-2.5 flex justify-between gap-4">
               <dt className="text-muted-foreground">To&apos;lov usuli</dt>
-              <dd className="font-medium text-right">{methodDisplay}</dd>
+              <dd
+                className={`font-medium text-right ${
+                  isLegacyMissing ? 'text-amber-600 dark:text-amber-400' : ''
+                }`}
+              >
+                {methodDisplay}
+              </dd>
             </div>
             {transaction.customerName && (
               <div className="py-2.5 flex justify-between gap-4">
@@ -133,7 +140,7 @@ export function TransactionDetailModal({
               <div className="py-2.5 flex justify-between gap-4">
                 <dt className="text-muted-foreground">Oxirgi tahrir</dt>
                 <dd className="text-right text-xs font-mono text-muted-foreground">
-                  {formatDateTimeUz(transaction.updatedAt)} ({transaction.updatedByName || 'Admin'})
+                  {formatDateTimeUz(transaction.updatedAt)} ({transaction.updatedByName || 'Xodim'})
                 </dd>
               </div>
             )}
@@ -141,11 +148,22 @@ export function TransactionDetailModal({
               <div className="py-2.5 flex justify-between gap-4 text-red-600">
                 <dt>Bekor qilish sababi</dt>
                 <dd className="text-right">
-                  {transaction.cancelledReason || '—'} ({transaction.cancelledByName || 'Admin'})
+                  <div>{transaction.cancelledReason || '—'}</div>
+                  <div className="text-xs font-mono opacity-80">
+                    {transaction.cancelledAt ? `${formatDateTimeUz(transaction.cancelledAt)} · ` : ''}
+                    {transaction.cancelledByName || 'Xodim'}
+                  </div>
                 </dd>
               </div>
             )}
           </dl>
+
+          {isLegacyMissing && transaction.status === 'confirmed' && (
+            <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+              Ushbu eski yozuvda faol to&apos;lov turi ko&apos;rsatilmagan (Naqd pul yoki Karta). Xavfsiz tuzatish uchun{' '}
+              <strong>Tahrirlash</strong> tugmasini bosing.
+            </div>
+          )}
 
           {confirmCancel && (
             <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 space-y-2.5">

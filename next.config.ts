@@ -9,17 +9,12 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   compress: true,
   productionBrowserSourceMaps: false,
-  serverExternalPackages: ['firebase-admin'],
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],
   },
   typescript: {
     // Verified with `tsc --noEmit` so Vercel catches type regressions early
     ignoreBuildErrors: false,
-  },
-  eslint: {
-    // Avoid blocking Vercel builds when no .eslintrc config is present
-    ignoreDuringBuilds: true,
   },
   images: {
     remotePatterns: [
@@ -51,6 +46,12 @@ const nextConfig: NextConfig = {
     if (dev && !isServer) {
       config.devtool = false;
     }
+    // unzipper >=0.12 (security override for exceljs) optionally requires @aws-sdk/client-s3
+    config.resolve = config.resolve || {};
+    config.resolve.fallback = {
+      ...(config.resolve.fallback || {}),
+      '@aws-sdk/client-s3': false,
+    };
     return config;
   },
 };

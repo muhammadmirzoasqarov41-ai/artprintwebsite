@@ -40,7 +40,7 @@ import { useAlert } from '@/contexts/AlertContext';
 import { normalizeUsername, usernameToAuthEmail } from '@/lib/authUtils';
 import { ROLE_LABELS, REPORT_STATUS_LABELS, type BusinessMember, type UserRole } from '@/types';
 import { formatDateTimeUz } from '@/lib/dateUtils';
-import { formatUzs } from '@/lib/currencyUtils';
+import { formatUzs, parseStrictIntUzs } from '@/lib/currencyUtils';
 import { getAuditActionLabel } from '@/lib/auditLabels';
 
 type StatusFilter = 'all' | 'active' | 'inactive' | 'password_pending';
@@ -236,6 +236,14 @@ export default function UsersPage() {
     const initialPass = newPassword;
     const cleanDisplayName = newName.trim();
 
+    const parsedLimit = newMaxExpense.trim()
+      ? parseStrictIntUzs(newMaxExpense, { nonNegative: true })
+      : ({ ok: true, value: 0 } as const);
+    if (!parsedLimit.ok) {
+      error(`Chiqim limiti: ${parsedLimit.error}`, 'Xatolik');
+      return;
+    }
+
     setCreating(true);
     const ok = await createStaffUser({
       displayName: cleanDisplayName,
@@ -244,7 +252,7 @@ export default function UsersPage() {
       phone: newPhone,
       role: roleToAssign,
       canAddTransactions: newCanAddTx,
-      maxExpenseAmount: Number(newMaxExpense.replace(/\D/g, '')) || 0,
+      maxExpenseAmount: parsedLimit.value,
       active: newActive,
     });
     setCreating(false);
@@ -275,6 +283,13 @@ export default function UsersPage() {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    const parsedEditLimit = editMaxExpense.trim()
+      ? parseStrictIntUzs(editMaxExpense, { nonNegative: true })
+      : ({ ok: true, value: 0 } as const);
+    if (!parsedEditLimit.ok) {
+      error(`Chiqim limiti: ${parsedEditLimit.error}`, 'Xatolik');
+      return;
+    }
     const isPrimaryOwner = editing.uid === business?.ownerId;
     setSavingEdit(true);
     const ok = await updateStaffMember(editing.id, {
@@ -282,7 +297,7 @@ export default function UsersPage() {
       phone: editPhone,
       role: isSuperAdmin ? editRole : editing.role,
       canAddTransactions: editCanAddTx,
-      maxExpenseAmount: Number(editMaxExpense.replace(/\D/g, '')) || 0,
+      maxExpenseAmount: parsedEditLimit.value,
       active: isPrimaryOwner ? true : editActive,
       mustChangePassword: isPrimaryOwner ? Boolean(editing.mustChangePassword) : editMustChangePass,
     });

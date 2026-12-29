@@ -6,6 +6,8 @@ export type TransactionStatus = 'confirmed' | 'cancelled';
 
 export type PaymentMethod = 'cash' | 'card' | 'bank';
 
+export type EntryPaymentMethod = 'cash' | 'card';
+
 export type ReportStatus = 'yangi' | 'korib_chiqilmoqda' | 'tasdiqlandi' | 'rad_etildi';
 
 export const DEFAULT_INCOME_CATEGORIES = [
@@ -35,21 +37,38 @@ export const DEFAULT_EXPENSE_CATEGORIES = [
   'Boshqa xarajatlar',
 ] as const;
 
+/** Allowed payment methods for all new and edited income/expense records */
+export const ENTRY_PAYMENT_METHODS: ReadonlyArray<{
+  value: EntryPaymentMethod;
+  label: string;
+  accountGroup: 'cash' | 'bank';
+}> = [
+  { value: 'cash', label: 'Naqd pul', accountGroup: 'cash' },
+  { value: 'card', label: 'Karta', accountGroup: 'bank' },
+] as const;
+
 export const PAYMENT_METHODS: ReadonlyArray<{
   value: PaymentMethod;
   label: string;
   accountGroup: 'cash' | 'bank';
 }> = [
   { value: 'cash', label: 'Naqd pul', accountGroup: 'cash' },
-  { value: 'card', label: 'Plastik karta', accountGroup: 'bank' },
-  { value: 'bank', label: "Bank o'tkazmasi", accountGroup: 'bank' },
+  { value: 'card', label: 'Karta', accountGroup: 'bank' },
+  { value: 'bank', label: "Bank o'tkazmasi (eski)", accountGroup: 'bank' },
 ] as const;
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: 'Naqd pul',
-  card: 'Plastik karta',
-  bank: "Bank o'tkazmasi",
+  card: 'Karta',
+  bank: "Bank o'tkazmasi (eski)",
 };
+
+export const MISSING_PAYMENT_METHOD_LABEL = "Ko'rsatilmagan (eski)";
+
+export function formatPaymentMethodLabel(method?: PaymentMethod | null): string {
+  if (!method) return MISSING_PAYMENT_METHOD_LABEL;
+  return PAYMENT_METHOD_LABELS[method] || MISSING_PAYMENT_METHOD_LABEL;
+}
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
@@ -109,7 +128,10 @@ export interface PosTransaction {
   amount: number; // integer UZS > 0
   date: string; // ISO string
   category: string;
-  paymentMethod: PaymentMethod;
+  /** Undefined when a legacy Firestore record has no valid paymentMethod */
+  paymentMethod?: PaymentMethod;
+  /** True when paymentMethod was missing or invalid in Firestore (never auto-defaulted) */
+  paymentMethodMissing?: boolean;
   toPaymentMethod?: PaymentMethod;
   customerId?: string;
   customerName?: string;
@@ -118,9 +140,11 @@ export interface PosTransaction {
   createdByName: string;
   createdAt: string;
   updatedAt?: string;
+  updatedByUid?: string;
   updatedByName?: string;
   cancelledReason?: string;
   cancelledAt?: string;
+  cancelledByUid?: string;
   cancelledByName?: string;
 }
 
@@ -132,6 +156,111 @@ export interface Customer {
   note?: string;
   createdByUid: string;
   createdAt: string;
+  /** Optional atomic debt aggregates (legacy customers default to 0) */
+  totalDebt?: number;
+  totalPaid?: number;
+  debtBalance?: number;
+  debtEntryCount?: number;
+  updatedAt?: string;
+}
+
+export type CustomerDebtEntryType = 'debt' | 'payment' | 'adjustment';
+
+export interface CustomerDebtEntry {
+  id: string;
+  businessId: string;
+  customerId: string;
+  type: CustomerDebtEntryType;
+  status: TransactionStatus;
+  amount: number; // integer UZS > 0 (signed delta handled by type; for adjustment, adjustmentDirection decides sign)
+  adjustmentDirection?: 'increase' | 'decrease';
+  paymentMethod?: PaymentMethod;
+  linkedTransactionId?: string;
+  linkedTxNumber?: string;
+  date: string; // ISO string
+  description?: string;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: string;
+  cancelledReason?: string;
+  cancelledAt?: string;
+  cancelledByUid?: string;
+  cancelledByName?: string;
+  idempotencyKey?: string;
+}
+
+export interface CustomerDebtSummary {
+  totalDebt: number;
+  totalPaid: number;
+  adjustmentsIncrease: number;
+  adjustmentsDecrease: number;
+  debtBalance: number;
+  confirmedCount: number;
+  cancelledCount: number;
+}
+
+export interface LedgerCounters {
+  totalIncome: number;
+  totalExpense: number;
+  cashIncome: number;
+  cashExpense: number;
+  cashTransferIn: number;
+  cashTransferOut: number;
+  bankIncome: number;
+  bankExpense: number;
+  bankTransferIn: number;
+  bankTransferOut: number;
+  unclassifiedIncome?: number;
+  unclassifiedExpense?: number;
+  missingPaymentMethodCount?: number;
+  confirmedCount: number;
+  cancelledCount: number;
+  totalCount: number;
+}
+
+export interface LedgerAggregate extends LedgerCounters {
+  schemaVersion: number;
+  businessId: string;
+  updatedAt: string;
+  lastTxId?: string;
+  lastReconciledAt?: string;
+}
+
+export interface DailySummary {
+  businessId: string;
+  dateKey: string; // YYYY-MM-DD (Asia/Tashkent)
+  totalIncome: number;
+  totalExpense: number;
+  cashIncome: number;
+  cashExpense: number;
+  bankIncome: number;
+  bankExpense: number;
+  cashTransferIn: number;
+  cashTransferOut: number;
+  bankTransferIn: number;
+  bankTransferOut: number;
+  unclassifiedIncome?: number;
+  unclassifiedExpense?: number;
+  missingPaymentMethodCount?: number;
+  confirmedCount: number;
+  cancelledCount: number;
+  updatedAt: string;
+}
+
+export interface ReconciliationDiff {
+  field: keyof LedgerCounters;
+  expected: number;
+  actual: number;
+  delta: number;
+}
+
+export interface ReconciliationResult {
+  matches: boolean;
+  transactionCount: number;
+  expected: LedgerCounters;
+  actual: LedgerCounters;
+  diffs: ReconciliationDiff[];
+  checkedAt: string;
 }
 
 export interface EmployeeReport {
@@ -224,6 +353,9 @@ export interface AccountingSummary {
   bankTransferOut: number;
   bankBalance: number;
   totalBalance: number;
+  unclassifiedIncome: number;
+  unclassifiedExpense: number;
+  missingPaymentMethodCount: number;
   confirmedCount: number;
   cancelledCount: number;
 }

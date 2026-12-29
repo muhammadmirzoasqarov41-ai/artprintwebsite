@@ -1,9 +1,10 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   collection,
   doc,
+  documentId,
   onSnapshot,
   orderBy,
   query,
@@ -16,14 +17,38 @@ import {
   getDocs,
   limit,
   Timestamp,
+  type DocumentData,
+  type QueryDocumentSnapshot,
   type UpdateData,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAlert } from '@/contexts/AlertContext';
 import { buildFirestoreErrorInfo, OperationType } from '@/lib/firestoreErrors';
-import { toIntUzs } from '@/lib/currencyUtils';
-import { computeAccountingSummary, generateTxNumber } from '@/lib/accounting';
+import { assertSafeIntUzs, toIntUzs } from '@/lib/currencyUtils';
+import {
+  computeAccountingSummary,
+  computeSummaryFromLedger,
+  generateIdempotencyKey,
+  isValidEntryPaymentMethod,
+} from '@/lib/accounting';
+import {
+  atomicAddCustomerDebtEntry,
+  atomicCancelCustomerDebtEntry,
+  atomicCancelTransaction,
+  atomicCreateTransaction,
+  atomicUpdateTransaction,
+  fetchCustomerDebtEntries,
+  fetchCustomerTransactions,
+  fetchDailySummariesRange,
+  fetchTransactionsPage,
+  LEDGER_DOC_ID,
+  mapLedgerDoc,
+  mapTransactionDoc,
+  reconcileCustomerDebt,
+  reconcileOrRebuildLedger,
+  scanAllTransactions,
+} from '@/lib/ledgerService';
 import {
   getRolePermissions,
   isValidPassword,
@@ -41,14 +66,20 @@ import {
   type Business,
   type BusinessMember,
   type Customer,
+  type CustomerDebtEntry,
+  type CustomerDebtEntryType,
+  type DailySummary,
   type EmployeeReport,
+  type LedgerAggregate,
   type PaymentMethod,
   type PosTransaction,
+  type ReconciliationResult,
   type ReportStatus,
   type TransactionFormValues,
-  type TransactionType,
   type UserRole,
 } from '@/types';
+
+const REALTIME_TX_LIMIT = 200;
 
 function getErrorCode(err: unknown): string | undefined {
   if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
@@ -64,38 +95,6 @@ function getErrorMessage(err: unknown, fallback: string): string {
   }
   return fallback;
 }
-
-type NewTransactionPayload = {
-  txNumber: string;
-  businessId: string;
-  type: TransactionType;
-  status: 'confirmed';
-  amount: number;
-  date: string;
-  category: string;
-  paymentMethod: PaymentMethod;
-  toPaymentMethod?: PaymentMethod;
-  customerId?: string;
-  customerName?: string;
-  description: string;
-  createdByUid: string;
-  createdByName: string;
-  createdAt: string;
-};
-
-type TransactionUpdateFields = {
-  type?: TransactionType;
-  amount?: number;
-  date?: string;
-  category?: string;
-  paymentMethod?: PaymentMethod;
-  toPaymentMethod?: PaymentMethod;
-  customerId?: string;
-  customerName?: string;
-  description?: string;
-  updatedAt?: string;
-  updatedByName?: string;
-};
 
 type BusinessSettingsUpdateFields = {
   name?: string;
@@ -137,6 +136,24 @@ interface CreateStaffInput {
   active: boolean;
 }
 
+interface AddTransactionOptions {
+  idempotencyKey?: string;
+  silent?: boolean;
+}
+
+interface AddCustomerDebtInput {
+  customerId: string;
+  customerName: string;
+  type: CustomerDebtEntryType;
+  amount: number;
+  adjustmentDirection?: 'increase' | 'decrease';
+  paymentMethod?: PaymentMethod;
+  recordInCashbox?: boolean;
+  date?: string;
+  description?: string;
+  idempotencyKey?: string;
+}
+
 interface PosDataContextValue {
   business: Business | null;
   transactions: PosTransaction[];
@@ -146,6 +163,11 @@ interface PosDataContextValue {
   auditLogs: AuditLog[];
   notifications: AppNotification[];
   summary: AccountingSummary;
+  ledgerAggregate: LedgerAggregate | null;
+  ledgerInitialized: boolean;
+  ledgerReconciling: boolean;
+  hasMoreTransactions: boolean;
+  loadingMoreTransactions: boolean;
   dataLoading: boolean;
   role: UserRole;
   isSuperAdmin: boolean;
@@ -175,12 +197,31 @@ interface PosDataContextValue {
     targetId?: string,
     metadata?: Record<string, string | number | boolean | null>
   ) => Promise<void>;
-  addTransaction: (values: TransactionFormValues) => Promise<PosTransaction | null>;
+  loadMoreTransactions: () => Promise<number>;
+  fetchRangeTransactions: (startIso?: string, endIso?: string) => Promise<PosTransaction[]>;
+  fetchDailySummaries: (startKey: string, endKey: string) => Promise<DailySummary[]>;
+  reconcileLedger: (repair: boolean) => Promise<ReconciliationResult | null>;
+  addTransaction: (values: TransactionFormValues, options?: AddTransactionOptions) => Promise<PosTransaction | null>;
   updateTransaction: (txId: string, values: Partial<TransactionFormValues>) => Promise<boolean>;
   cancelTransaction: (txId: string, reason: string) => Promise<boolean>;
   addCustomer: (data: { name: string; phone?: string; note?: string }) => Promise<Customer | null>;
   updateCustomer: (id: string, data: { name: string; phone?: string; note?: string }) => Promise<boolean>;
   deleteCustomer: (id: string) => Promise<boolean>;
+  fetchCustomerHistory: (customerId: string) => Promise<PosTransaction[]>;
+  fetchCustomerDebts: (customerId: string) => Promise<CustomerDebtEntry[]>;
+  addCustomerDebt: (input: AddCustomerDebtInput) => Promise<CustomerDebtEntry | null>;
+  cancelCustomerDebt: (customerId: string, entryId: string, reason: string) => Promise<boolean>;
+  reconcileCustomer: (
+    customerId: string,
+    repair: boolean
+  ) => Promise<{
+    matches: boolean;
+    expectedDebt: number;
+    expectedPaid: number;
+    expectedBalance: number;
+    actualBalance: number;
+    entryCount: number;
+  } | null>;
   updateBusinessSettings: (
     data: Partial<
       Pick<
@@ -235,12 +276,35 @@ function normalizeDate(value: unknown): string {
   return new Date().toISOString();
 }
 
+function mergeTransactions(live: PosTransaction[], older: PosTransaction[]): PosTransaction[] {
+  if (older.length === 0) return live;
+  const byId = new Map<string, PosTransaction>();
+  for (const tx of older) byId.set(tx.id, tx);
+  for (const tx of live) byId.set(tx.id, tx); // live updates always win
+  const merged = Array.from(byId.values());
+  merged.sort((a, b) => {
+    const dt = new Date(b.date).getTime() - new Date(a.date).getTime();
+    if (dt !== 0) return dt;
+    return b.id.localeCompare(a.id);
+  });
+  return merged;
+}
+
 export function PosDataProvider({ children }: { children: React.ReactNode }) {
   const { user, businessId, role, memberRecord, authReady, loading: authLoading } = useAuth();
   const { success, error } = useAlert();
 
   const [business, setBusiness] = useState<Business | null>(null);
-  const [transactions, setTransactions] = useState<PosTransaction[]>([]);
+  const [liveTransactions, setLiveTransactions] = useState<PosTransaction[]>([]);
+  const [olderTransactions, setOlderTransactions] = useState<PosTransaction[]>([]);
+  const [hasMoreTransactions, setHasMoreTransactions] = useState(false);
+  const [loadingMoreTransactions, setLoadingMoreTransactions] = useState(false);
+  const cursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+
+  const [ledgerAggregate, setLedgerAggregate] = useState<LedgerAggregate | null>(null);
+  const [ledgerInitialized, setLedgerInitialized] = useState(false);
+  const [ledgerReconciling, setLedgerReconciling] = useState(false);
+
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [members, setMembers] = useState<BusinessMember[]>([]);
   const [reports, setReports] = useState<EmployeeReport[]>([]);
@@ -257,6 +321,11 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
   const actorName = useMemo(
     () => memberRecord?.displayName || user?.displayName || user?.email?.split('@')[0] || 'Foydalanuvchi',
     [memberRecord?.displayName, user?.displayName, user?.email]
+  );
+
+  const transactions = useMemo(
+    () => mergeTransactions(liveTransactions, olderTransactions),
+    [liveTransactions, olderTransactions]
   );
 
   const writeAuditLog = useCallback(
@@ -290,7 +359,12 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     if (!authReady || authLoading) return;
     if (!user || !businessId) {
       setBusiness(null);
-      setTransactions([]);
+      setLiveTransactions([]);
+      setOlderTransactions([]);
+      setHasMoreTransactions(false);
+      cursorRef.current = null;
+      setLedgerAggregate(null);
+      setLedgerInitialized(false);
       setCustomers([]);
       setMembers([]);
       setReports([]);
@@ -302,6 +376,9 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     }
 
     setDataLoading(true);
+    setOlderTransactions([]);
+    cursorRef.current = null;
+    setHasMoreTransactions(false);
     let txLoaded = false;
 
     const unsubs: Array<() => void> = [];
@@ -335,16 +412,42 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           }
         },
         (err) => {
-          console.error('Business listener error:', JSON.stringify(buildFirestoreErrorInfo(err, OperationType.GET, `businesses/${businessId}`)));
+          console.error(
+            'Business listener error:',
+            JSON.stringify(buildFirestoreErrorInfo(err, OperationType.GET, `businesses/${businessId}`))
+          );
         }
       )
     );
 
-    // 2. Transactions (Boss/Super Admin see all; Employee queries strictly OWN records!)
+    // 1b. Atomic Ledger Aggregate (all active members — O(1) constant-time balances)
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'businesses', businessId, 'meta', LEDGER_DOC_ID),
+        (snap) => {
+          if (snap.exists()) {
+            setLedgerAggregate(mapLedgerDoc(snap.data(), businessId));
+            setLedgerInitialized(true);
+          } else {
+            setLedgerAggregate(null);
+            setLedgerInitialized(false);
+          }
+        },
+        () => {
+          setLedgerAggregate(null);
+          setLedgerInitialized(false);
+        }
+      )
+    );
+
+    // 2. Bounded recent transactions listener (all active members see the full dataset with cursor pagination)
     const txCol = collection(db, 'businesses', businessId, 'transactions');
-    const txQuery = perms.isBossOrAdmin
-      ? query(txCol, orderBy('date', 'desc'), limit(1000))
-      : query(txCol, where('createdByUid', '==', user.uid), limit(250));
+    const txQuery = query(
+      txCol,
+      orderBy('date', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(REALTIME_TX_LIMIT)
+    );
 
     unsubs.push(
       onSnapshot(
@@ -352,43 +455,26 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         (snap) => {
           const list: PosTransaction[] = [];
           snap.forEach((docSnap) => {
-            const d = docSnap.data();
-            list.push({
-              id: docSnap.id,
-              txNumber: d.txNumber || docSnap.id.slice(0, 10).toUpperCase(),
-              businessId: d.businessId || businessId,
-              type: d.type === 'expense' || d.type === 'transfer' ? d.type : 'income',
-              status: d.status === 'cancelled' ? 'cancelled' : 'confirmed',
-              amount: toIntUzs(d.amount),
-              date: normalizeDate(d.date),
-              category: d.category || 'Boshqa',
-              paymentMethod: d.paymentMethod === 'card' || d.paymentMethod === 'bank' ? d.paymentMethod : 'cash',
-              toPaymentMethod:
-                d.toPaymentMethod === 'cash' || d.toPaymentMethod === 'card' || d.toPaymentMethod === 'bank'
-                  ? d.toPaymentMethod
-                  : undefined,
-              customerId: d.customerId || undefined,
-              customerName: d.customerName || undefined,
-              description: d.description || '',
-              createdByUid: d.createdByUid || '',
-              createdByName: d.createdByName || 'Xodim',
-              createdAt: normalizeDate(d.createdAt),
-              updatedAt: d.updatedAt ? normalizeDate(d.updatedAt) : undefined,
-              updatedByName: d.updatedByName || undefined,
-              cancelledReason: d.cancelledReason || undefined,
-              cancelledAt: d.cancelledAt ? normalizeDate(d.cancelledAt) : undefined,
-              cancelledByName: d.cancelledByName || undefined,
-            });
+            list.push(mapTransactionDoc(docSnap.id, docSnap.data(), businessId));
           });
-          list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-          setTransactions(list);
+          setLiveTransactions(list);
+          // Initialize cursor only if user has not loaded older pages yet
+          if (cursorRef.current === null && snap.docs.length > 0) {
+            cursorRef.current = snap.docs[snap.docs.length - 1];
+            setHasMoreTransactions(snap.docs.length >= REALTIME_TX_LIMIT);
+          } else if (snap.docs.length < REALTIME_TX_LIMIT && cursorRef.current === null) {
+            setHasMoreTransactions(false);
+          }
           if (!txLoaded) {
             txLoaded = true;
             setDataLoading(false);
           }
         },
         (err) => {
-          console.error('Transactions listener error:', JSON.stringify(buildFirestoreErrorInfo(err, OperationType.LIST, `businesses/${businessId}/transactions`)));
+          console.error(
+            'Transactions listener error:',
+            JSON.stringify(buildFirestoreErrorInfo(err, OperationType.LIST, `businesses/${businessId}/transactions`))
+          );
           setDataLoading(false);
         }
       )
@@ -409,8 +495,13 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
                 name: d.name || '',
                 phone: d.phone || '',
                 note: d.note || '',
+                totalDebt: toIntUzs(d.totalDebt),
+                totalPaid: toIntUzs(d.totalPaid),
+                debtBalance: toIntUzs(d.debtBalance),
+                debtEntryCount: toIntUzs(d.debtEntryCount),
                 createdByUid: d.createdByUid || '',
                 createdAt: normalizeDate(d.createdAt),
+                updatedAt: d.updatedAt ? normalizeDate(d.updatedAt) : undefined,
               });
             });
             list.sort((a, b) => a.name.localeCompare(b.name));
@@ -423,36 +514,40 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       setCustomers([]);
     }
 
-    // 4. Members list
-    unsubs.push(
-      onSnapshot(
-        collection(db, 'businesses', businessId, 'members'),
-        (snap) => {
-          const list: BusinessMember[] = [];
-          snap.forEach((docSnap) => {
-            const d = docSnap.data();
-            list.push({
-              id: docSnap.id,
-              uid: d.uid || docSnap.id,
-              username: d.username || '',
-              email: d.email || '',
-              displayName: d.displayName || 'Xodim',
-              phone: d.phone || '',
-              role: normalizeRole(d.role, d.uid === businessId),
-              canAddTransactions: Boolean(d.canAddTransactions),
-              maxExpenseAmount: toIntUzs(d.maxExpenseAmount),
-              active: d.active !== false,
-              mustChangePassword: Boolean(d.mustChangePassword),
-              createdAt: d.createdAt ? normalizeDate(d.createdAt) : undefined,
-              lastLoginAt: d.lastLoginAt ? normalizeDate(d.lastLoginAt) : undefined,
+    // 4. Members list (Boss & Super Admin only — protects employee PII from other employees)
+    if (perms.isBossOrAdmin) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'businesses', businessId, 'members'),
+          (snap) => {
+            const list: BusinessMember[] = [];
+            snap.forEach((docSnap) => {
+              const d = docSnap.data();
+              list.push({
+                id: docSnap.id,
+                uid: d.uid || docSnap.id,
+                username: d.username || '',
+                email: d.email || '',
+                displayName: d.displayName || 'Xodim',
+                phone: d.phone || '',
+                role: normalizeRole(d.role, d.uid === businessId),
+                canAddTransactions: Boolean(d.canAddTransactions),
+                maxExpenseAmount: toIntUzs(d.maxExpenseAmount),
+                active: d.active !== false,
+                mustChangePassword: Boolean(d.mustChangePassword),
+                createdAt: d.createdAt ? normalizeDate(d.createdAt) : undefined,
+                lastLoginAt: d.lastLoginAt ? normalizeDate(d.lastLoginAt) : undefined,
+              });
             });
-          });
-          list.sort((a, b) => a.displayName.localeCompare(b.displayName));
-          setMembers(list);
-        },
-        () => {}
-      )
-    );
+            list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+            setMembers(list);
+          },
+          () => {}
+        )
+      );
+    } else {
+      setMembers([]);
+    }
 
     // 5. Daily Employee Reports (Boss/Super Admin see all; Employee sees ONLY own)
     const reportsCol = collection(db, 'businesses', businessId, 'employeeReports');
@@ -576,69 +671,186 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
 
   const maxExpenseLimit = perms.isBoss ? toIntUzs(memberRecord?.maxExpenseAmount ?? 0) : 0;
 
-  const summary = useMemo(
-    () =>
-      computeAccountingSummary(
-        transactions,
-        business?.openingCashBalance ?? 0,
-        business?.openingBankBalance ?? 0
-      ),
-    [transactions, business?.openingCashBalance, business?.openingBankBalance]
+  // O(1) exact balance from /meta/ledger when initialized; falls back to loaded transactions on legacy workspaces
+  const summary = useMemo(() => {
+    const openingCash = business?.openingCashBalance ?? 0;
+    const openingBank = business?.openingBankBalance ?? 0;
+    if (ledgerInitialized && ledgerAggregate) {
+      return computeSummaryFromLedger(ledgerAggregate, openingCash, openingBank);
+    }
+    return computeAccountingSummary(transactions, openingCash, openingBank);
+  }, [
+    ledgerInitialized,
+    ledgerAggregate,
+    transactions,
+    business?.openingCashBalance,
+    business?.openingBankBalance,
+  ]);
+
+  const loadMoreTransactions = useCallback(async (): Promise<number> => {
+    if (!user || !businessId || loadingMoreTransactions || !hasMoreTransactions) return 0;
+    setLoadingMoreTransactions(true);
+    try {
+      const page = await fetchTransactionsPage({
+        businessId,
+        pageSize: 100,
+        cursor: cursorRef.current,
+      });
+      cursorRef.current = page.nextCursor;
+      setHasMoreTransactions(page.hasMore);
+      if (page.items.length > 0) {
+        setOlderTransactions((prev) => mergeTransactions(prev, page.items));
+      }
+      return page.items.length;
+    } catch (err: unknown) {
+      error(getErrorMessage(err, "Eski tranzaksiyalarni yuklab bo'lmadi."), 'Xatolik');
+      return 0;
+    } finally {
+      setLoadingMoreTransactions(false);
+    }
+  }, [user, businessId, loadingMoreTransactions, hasMoreTransactions, error]);
+
+  const fetchRangeTransactions = useCallback(
+    async (startIso?: string, endIso?: string): Promise<PosTransaction[]> => {
+      if (!user || !businessId) return [];
+      try {
+        return await scanAllTransactions(businessId, { startIso, endIso });
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "To'liq davr ma'lumotlarini yuklab bo'lmadi."), 'Xatolik');
+        return [];
+      }
+    },
+    [user, businessId, error]
+  );
+
+  const fetchDailySummaries = useCallback(
+    async (startKey: string, endKey: string): Promise<DailySummary[]> => {
+      if (!user || !businessId) return [];
+      try {
+        return await fetchDailySummariesRange(businessId, startKey, endKey);
+      } catch {
+        return [];
+      }
+    },
+    [user, businessId]
+  );
+
+  const reconcileLedger = useCallback(
+    async (repair: boolean): Promise<ReconciliationResult | null> => {
+      if (!user || !businessId || !perms.isSuperAdmin) {
+        error('Faqat Super Admin balans registrini solishtirishi mumkin.', "Ruxsat yo'q");
+        return null;
+      }
+      setLedgerReconciling(true);
+      try {
+        const result = await reconcileOrRebuildLedger({
+          businessId,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+          repair,
+        });
+        if (repair) {
+          success(
+            `Balans registri ${result.transactionCount.toLocaleString('ru-RU')} ta tranzaksiyadan qayta hisoblandi.`,
+            'Sinxronlandi'
+          );
+        } else if (result.matches) {
+          success(
+            `Barcha ${result.transactionCount.toLocaleString('ru-RU')} ta tranzaksiya balans registri bilan 100% mos!`,
+            'Tasdiqlandi'
+          );
+        } else {
+          error(
+            `Balans registrida ${result.diffs.length} ta tafovut aniqlandi. Tiklash tugmasini bosing.`,
+            'Tafovut topildi'
+          );
+        }
+        return result;
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Balansni solishtirib bo'lmadi."), 'Xatolik');
+        return null;
+      } finally {
+        setLedgerReconciling(false);
+      }
+    },
+    [user, businessId, perms.isSuperAdmin, actorName, role, success, error]
   );
 
   const addTransaction = useCallback(
-    async (values: TransactionFormValues): Promise<PosTransaction | null> => {
+    async (
+      values: TransactionFormValues,
+      options: AddTransactionOptions = {}
+    ): Promise<PosTransaction | null> => {
       if (!user || !businessId) return null;
-      const amount = toIntUzs(values.amount);
-      if (amount <= 0) {
-        error("Summa musbat butun son bo'lishi kerak.", 'Xatolik');
+      if (
+        (values.type === 'income' && !perms.canAddIncome) ||
+        (values.type === 'expense' && !perms.canAddExpense) ||
+        (values.type === 'transfer' && !perms.canAddTransfer)
+      ) {
+        error("Sizda bu turdagi operatsiyani qo'shish huquqi yo'q.", "Ruxsat yo'q");
+        return null;
+      }
+      let amount: number;
+      try {
+        amount = assertSafeIntUzs(values.amount, { positive: true, label: 'Summa' });
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Summa musbat butun son bo'lishi kerak."), 'Xatolik');
+        return null;
+      }
+      if (!isValidEntryPaymentMethod(values.paymentMethod)) {
+        error("To'lov turini tanlang: Naqd pul yoki Karta.", 'Majburiy maydon');
         return null;
       }
       if (values.type === 'expense' && perms.isBoss && maxExpenseLimit > 0 && amount > maxExpenseLimit) {
         error(`Bir martalik chiqim limiti: ${maxExpenseLimit.toLocaleString('ru-RU')} so'm.`, 'Ruxsat cheklangan');
         return null;
       }
-      if (values.type === 'transfer' && (!values.toPaymentMethod || values.toPaymentMethod === values.paymentMethod)) {
-        error("Jo'natuvchi va qabul qiluvchi hisob har xil bo'lishi kerak.", 'Xatolik');
+      if (
+        values.type === 'transfer' &&
+        (!isValidEntryPaymentMethod(values.toPaymentMethod) || values.toPaymentMethod === values.paymentMethod)
+      ) {
+        error("Jo'natuvchi va qabul qiluvchi hisob har xil bo'lishi kerak (Naqd pul yoki Karta).", 'Xatolik');
         return null;
       }
 
-      const nowIso = new Date().toISOString();
-      const txNumber = generateTxNumber(new Date(values.date));
-      const payload: NewTransactionPayload = {
-        txNumber,
-        businessId,
-        type: values.type,
-        status: 'confirmed',
-        amount,
-        date: values.date,
-        category: values.category.trim().slice(0, 80) || (values.type === 'transfer' ? "Ichki o'tkazma" : 'Boshqa'),
-        paymentMethod: values.paymentMethod,
-        description: (values.description || '').trim().slice(0, 600),
-        createdByUid: user.uid,
-        createdByName: actorName.slice(0, 120),
-        createdAt: nowIso,
-      };
-      if (values.type === 'transfer' && values.toPaymentMethod) payload.toPaymentMethod = values.toPaymentMethod;
-      if (values.customerId) payload.customerId = values.customerId.slice(0, 128);
-      if (values.customerName) payload.customerName = values.customerName.trim().slice(0, 140);
-
       try {
-        const ref = await addDoc(collection(db, 'businesses', businessId, 'transactions'), payload);
-        void writeAuditLog('transaction_created', 'transaction', ref.id, {
-          txNumber,
-          type: values.type,
-          amount,
+        const res = await atomicCreateTransaction({
+          businessId,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+          values: { ...values, amount },
+          idempotencyKey: options.idempotencyKey || generateIdempotencyKey('tx'),
         });
-        const label = values.type === 'income' ? 'Kirim' : values.type === 'expense' ? 'Chiqim' : "O'tkazma";
-        success(`${label} muvaffaqiyatli saqlandi (${txNumber}).`, 'Saqlandi');
-        return { id: ref.id, ...payload };
+        if (!options.silent) {
+          const label = values.type === 'income' ? 'Kirim' : values.type === 'expense' ? 'Chiqim' : "O'tkazma";
+          success(
+            res.duplicate
+              ? `Ushbu ${label.toLowerCase()} allaqachon saqlangan (${res.transaction.txNumber}).`
+              : `${label} muvaffaqiyatli saqlandi (${res.transaction.txNumber}).`,
+            'Saqlandi'
+          );
+        }
+        return res.transaction;
       } catch (err: unknown) {
         error(getErrorMessage(err, "Tranzaksiyani saqlab bo'lmadi."), 'Xatolik');
         return null;
       }
     },
-    [user, businessId, perms.isBoss, maxExpenseLimit, actorName, writeAuditLog, success, error]
+    [
+      user,
+      businessId,
+      perms.canAddIncome,
+      perms.canAddExpense,
+      perms.canAddTransfer,
+      perms.isBoss,
+      maxExpenseLimit,
+      actorName,
+      role,
+      success,
+      error,
+    ]
   );
 
   const updateTransaction = useCallback(
@@ -647,66 +859,67 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         error("Sizda tranzaksiyani tahrirlash huquqi yo'q.", "Ruxsat yo'q");
         return false;
       }
-
-      const updates: UpdateData<TransactionUpdateFields> = {
-        updatedAt: new Date().toISOString(),
-        updatedByName: actorName.slice(0, 120),
-      };
-      if (perms.isSuperAdmin && values.type) updates.type = values.type;
+      if (values.paymentMethod !== undefined && !isValidEntryPaymentMethod(values.paymentMethod)) {
+        error("To'lov turini tanlang: Naqd pul yoki Karta.", 'Majburiy maydon');
+        return false;
+      }
+      let nextValues = values;
       if (values.amount !== undefined) {
-        const intAmt = toIntUzs(values.amount);
-        if (intAmt <= 0) {
-          error("Summa musbat butun son bo'lishi kerak.", 'Xatolik');
+        try {
+          const validAmount = assertSafeIntUzs(values.amount, { positive: true, label: 'Summa' });
+          nextValues = { ...values, amount: validAmount };
+        } catch (err: unknown) {
+          error(getErrorMessage(err, "Summa musbat butun son bo'lishi kerak."), 'Xatolik');
           return false;
         }
-        updates.amount = intAmt;
       }
-      if (values.date) updates.date = values.date;
-      if (values.category !== undefined) updates.category = values.category.trim().slice(0, 80);
-      if (values.paymentMethod) updates.paymentMethod = values.paymentMethod;
-      if (perms.isSuperAdmin && values.toPaymentMethod) updates.toPaymentMethod = values.toPaymentMethod;
-      if (values.customerId !== undefined) updates.customerId = values.customerId.slice(0, 128);
-      if (values.customerName !== undefined) updates.customerName = values.customerName.trim().slice(0, 140);
-      if (values.description !== undefined) updates.description = values.description.trim().slice(0, 600);
-
       try {
-        await updateDoc(doc(db, 'businesses', businessId, 'transactions', txId), updates);
-        void writeAuditLog('transaction_updated', 'transaction', txId, {
-          amount: typeof updates.amount === 'number' ? updates.amount : null,
+        const updated = await atomicUpdateTransaction({
+          businessId,
+          txId,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+          isSuperAdmin: perms.isSuperAdmin,
+          maxExpenseAmount: perms.isBoss ? maxExpenseLimit : undefined,
+          values: nextValues,
         });
-        success("Tranzaksiya yangilandi va balanslar qayta hisoblandi.", 'Yangilandi');
+        // Immediately reflect update in older pagination cache if present
+        setOlderTransactions((prev) => prev.map((t) => (t.id === txId ? updated : t)));
+        success('Tranzaksiya yangilandi va balanslar atomar qayta hisoblandi.', 'Yangilandi');
         return true;
       } catch (err: unknown) {
         error(getErrorMessage(err, "Tranzaksiyani yangilab bo'lmadi."), 'Xatolik');
         return false;
       }
     },
-    [user, businessId, perms.canEditTransaction, perms.isSuperAdmin, actorName, writeAuditLog, success, error]
+    [user, businessId, perms.canEditTransaction, perms.isSuperAdmin, perms.isBoss, maxExpenseLimit, actorName, role, success, error]
   );
 
   const cancelTransaction = useCallback(
     async (txId: string, reason: string): Promise<boolean> => {
       if (!user || !businessId || !perms.canCancelTransaction) {
-        error("Faqat Super Admin tranzaksiyani bekor qilishi mumkin.", "Ruxsat yo'q");
+        error("Sizda tranzaksiyani bekor qilish huquqi yo'q.", "Ruxsat yo'q");
         return false;
       }
-      const cleanReason = reason.trim().slice(0, 300) || 'Super Admin tomonidan bekor qilindi';
       try {
-        await updateDoc(doc(db, 'businesses', businessId, 'transactions', txId), {
-          status: 'cancelled',
-          cancelledReason: cleanReason,
-          cancelledAt: new Date().toISOString(),
-          cancelledByName: actorName.slice(0, 120),
+        const cancelled = await atomicCancelTransaction({
+          businessId,
+          txId,
+          reason,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
         });
-        void writeAuditLog('transaction_cancelled', 'transaction', txId, { reason: cleanReason });
-        success("Tranzaksiya bekor qilindi. Balans va foyda qayta hisoblandi.", 'Bekor qilindi');
+        setOlderTransactions((prev) => prev.map((t) => (t.id === txId ? cancelled : t)));
+        success('Tranzaksiya bekor qilindi. Balans va foyda qayta hisoblandi.', 'Bekor qilindi');
         return true;
       } catch (err: unknown) {
         error(getErrorMessage(err, "Bekor qilib bo'lmadi."), 'Xatolik');
         return false;
       }
     },
-    [user, businessId, perms.canCancelTransaction, actorName, writeAuditLog, success, error]
+    [user, businessId, perms.canCancelTransaction, actorName, role, success, error]
   );
 
   const addCustomer = useCallback(
@@ -717,13 +930,19 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         error('Mijoz ismini kiriting.', 'Xatolik');
         return null;
       }
+      const nowIso = new Date().toISOString();
       const payload = {
         businessId,
         name: cleanName,
         phone: (data.phone || '').trim().slice(0, 40),
         note: (data.note || '').trim().slice(0, 500),
+        totalDebt: 0,
+        totalPaid: 0,
+        debtBalance: 0,
+        debtEntryCount: 0,
         createdByUid: user.uid,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
       try {
         const ref = await addDoc(collection(db, 'businesses', businessId, 'customers'), payload);
@@ -746,6 +965,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           name: data.name.trim().slice(0, 140),
           phone: (data.phone || '').trim().slice(0, 40),
           note: (data.note || '').trim().slice(0, 500),
+          updatedAt: new Date().toISOString(),
         });
         await writeAuditLog('customer_updated', 'customer', id, { name: data.name.trim() });
         success("Mijoz ma'lumotlari yangilandi.", 'Yangilandi');
@@ -761,6 +981,11 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
   const deleteCustomer = useCallback(
     async (id: string): Promise<boolean> => {
       if (!user || !businessId || !perms.isSuperAdmin) return false;
+      const target = customers.find((c) => c.id === id);
+      if (target && toIntUzs(target.debtBalance) !== 0) {
+        error("Qarz qoldig'i mavjud mijozni o'chirib bo'lmaydi. Avval qarzni yoping.", 'Cheklangan');
+        return false;
+      }
       try {
         await deleteDoc(doc(db, 'businesses', businessId, 'customers', id));
         await writeAuditLog('customer_deleted', 'customer', id);
@@ -771,7 +996,121 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [user, businessId, perms.isSuperAdmin, writeAuditLog, success, error]
+    [user, businessId, perms.isSuperAdmin, customers, writeAuditLog, success, error]
+  );
+
+  const fetchCustomerHistory = useCallback(
+    async (customerId: string): Promise<PosTransaction[]> => {
+      if (!user || !businessId || !perms.canViewCustomers) return [];
+      try {
+        return await fetchCustomerTransactions(businessId, customerId);
+      } catch {
+        return [];
+      }
+    },
+    [user, businessId, perms.canViewCustomers]
+  );
+
+  const fetchCustomerDebts = useCallback(
+    async (customerId: string): Promise<CustomerDebtEntry[]> => {
+      if (!user || !businessId || !perms.canViewCustomers) return [];
+      try {
+        return await fetchCustomerDebtEntries(businessId, customerId);
+      } catch {
+        return [];
+      }
+    },
+    [user, businessId, perms.canViewCustomers]
+  );
+
+  const addCustomerDebt = useCallback(
+    async (input: AddCustomerDebtInput): Promise<CustomerDebtEntry | null> => {
+      if (!user || !businessId || !perms.canViewCustomers) return null;
+      try {
+        const res = await atomicAddCustomerDebtEntry({
+          businessId,
+          customerId: input.customerId,
+          customerName: input.customerName,
+          type: input.type,
+          amount: input.amount,
+          adjustmentDirection: input.adjustmentDirection,
+          paymentMethod: input.paymentMethod,
+          recordInCashbox: input.recordInCashbox,
+          date: input.date,
+          description: input.description,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+          idempotencyKey: input.idempotencyKey,
+        });
+        const label =
+          input.type === 'debt'
+            ? 'Qarz yozildi'
+            : input.type === 'payment'
+              ? "Qarz to'lovi qabul qilindi"
+              : 'Qarz tuzatildi';
+        success(res.duplicate ? `${label} (takroriy so'rov bloklandi).` : `${label}.`, 'Saqlandi');
+        return res.entry;
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Qarz operatsiyasini saqlab bo'lmadi."), 'Xatolik');
+        return null;
+      }
+    },
+    [user, businessId, perms.canViewCustomers, actorName, role, success, error]
+  );
+
+  const cancelCustomerDebt = useCallback(
+    async (customerId: string, entryId: string, reason: string): Promise<boolean> => {
+      if (!user || !businessId || !perms.isSuperAdmin) {
+        error('Faqat Super Admin qarz yozuvini bekor qila oladi.', "Ruxsat yo'q");
+        return false;
+      }
+      try {
+        await atomicCancelCustomerDebtEntry({
+          businessId,
+          customerId,
+          entryId,
+          reason,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+        });
+        success('Qarz yozuvi va bog‘langan kassa operatsiyasi bekor qilindi.', 'Bekor qilindi');
+        return true;
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Qarz yozuvini bekor qilib bo'lmadi."), 'Xatolik');
+        return false;
+      }
+    },
+    [user, businessId, perms.isSuperAdmin, actorName, role, success, error]
+  );
+
+  const reconcileCustomer = useCallback(
+    async (customerId: string, repair: boolean) => {
+      if (!user || !businessId || !perms.canViewCustomers) return null;
+      try {
+        const res = await reconcileCustomerDebt({
+          businessId,
+          customerId,
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+          repair,
+        });
+        if (repair) {
+          success('Mijoz qarzi tarix asosida qayta hisoblandi.', 'Yangilandi');
+        } else if (res.matches) {
+          success('Mijoz qarzi tarix bilan 100% mos!', 'Tasdiqlandi');
+        } else {
+          error("Mijoz qarz qoldig'ida tafovut aniqlandi.", 'Tafovut');
+        }
+        return res;
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Mijoz qarzini solishtirib bo'lmadi."), 'Xatolik');
+        return null;
+      }
+    },
+    [user, businessId, perms.canViewCustomers, actorName, role, success, error]
   );
 
   const updateBusinessSettings = useCallback(
@@ -797,10 +1136,23 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       if (data.name !== undefined) payload.name = data.name.trim().slice(0, 120) || 'ARTPRINT';
       if (data.phone !== undefined) payload.phone = data.phone.trim().slice(0, 40);
       if (data.address !== undefined) payload.address = data.address.trim().slice(0, 240);
-      if (data.openingCashBalance !== undefined)
-        payload.openingCashBalance = Math.max(0, toIntUzs(data.openingCashBalance));
-      if (data.openingBankBalance !== undefined)
-        payload.openingBankBalance = Math.max(0, toIntUzs(data.openingBankBalance));
+      try {
+        if (data.openingCashBalance !== undefined) {
+          payload.openingCashBalance = assertSafeIntUzs(data.openingCashBalance, {
+            nonNegative: true,
+            label: "Boshlang'ich naqd balans",
+          });
+        }
+        if (data.openingBankBalance !== undefined) {
+          payload.openingBankBalance = assertSafeIntUzs(data.openingBankBalance, {
+            nonNegative: true,
+            label: "Boshlang'ich bank/karta balansi",
+          });
+        }
+      } catch (err: unknown) {
+        error(getErrorMessage(err, "Boshlang'ich balans noto'g'ri."), 'Xatolik');
+        return false;
+      }
       if (data.incomeCategories !== undefined)
         payload.incomeCategories = data.incomeCategories.slice(0, 40);
       if (data.expenseCategories !== undefined)
@@ -844,7 +1196,6 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        // Verify uniqueness in Firestore before creating Auth user
         const usernameRef = doc(db, 'businesses', businessId, 'usernames', cleanUsername);
         const existingSnap = await getDoc(usernameRef);
         if (existingSnap.exists()) {
@@ -852,7 +1203,6 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
 
-        // Provision real Firebase Auth account using isolated secondary app (never logs out admin/boss)
         const { uid, email } = await provisionStaffAuthAccount({
           username: cleanUsername,
           initialPassword: input.initialPassword,
@@ -868,7 +1218,10 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           phone: (input.phone || '').trim().slice(0, 40),
           role: input.role,
           canAddTransactions: input.role === 'employee' ? Boolean(input.canAddTransactions) : true,
-          maxExpenseAmount: input.role === 'boss' ? Math.max(0, toIntUzs(input.maxExpenseAmount)) : 0,
+          maxExpenseAmount:
+            input.role === 'boss'
+              ? assertSafeIntUzs(input.maxExpenseAmount, { nonNegative: true, label: 'Chiqim limiti' })
+              : 0,
           active: input.active,
           mustChangePassword: true,
           createdAt: nowIso,
@@ -925,16 +1278,16 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       if (!user || !businessId || !perms.canManageUsers) return false;
       const target = members.find((m) => m.id === memberId);
       if (!target) return false;
-      if (target.uid === business?.ownerId && (data.role && data.role !== 'super_admin' || data.active === false)) {
+      if (target.uid === business?.ownerId && ((data.role && data.role !== 'super_admin') || data.active === false)) {
         error("Asosiy Super Admin hisobini o'zgartirib yoki bloklab bo'lmaydi.", "Ruxsat yo'q");
         return false;
       }
       if (perms.isBoss && target.role !== 'employee') {
-        error("Boss faqat Xodim hisoblarini boshqara oladi.", "Ruxsat yo'q");
+        error('Boss faqat Xodim hisoblarini boshqara oladi.', "Ruxsat yo'q");
         return false;
       }
       if (perms.isBoss && data.role && data.role !== 'employee') {
-        error("Boss foydalanuvchi rolini oshira olmaydi.", "Ruxsat yo'q");
+        error('Boss foydalanuvchi rolini oshira olmaydi.', "Ruxsat yo'q");
         return false;
       }
 
@@ -956,7 +1309,15 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         memberUpdates.canAddTransactions = Boolean(data.canAddTransactions);
       }
       if (data.maxExpenseAmount !== undefined) {
-        memberUpdates.maxExpenseAmount = Math.max(0, toIntUzs(data.maxExpenseAmount));
+        try {
+          memberUpdates.maxExpenseAmount = assertSafeIntUzs(data.maxExpenseAmount, {
+            nonNegative: true,
+            label: 'Chiqim limiti',
+          });
+        } catch (err: unknown) {
+          error(getErrorMessage(err, "Chiqim limiti noto'g'ri."), 'Xatolik');
+          return false;
+        }
       }
       if (data.active !== undefined) {
         memberUpdates.active = Boolean(data.active);
@@ -1133,7 +1494,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     async (data: { title: string; message: string; target: string }): Promise<boolean> => {
       if (!user || !businessId || !perms.canSendAnnouncements) return false;
       if (!data.title.trim() || !data.message.trim()) {
-        error("Sarlavha va xabar matnini kiriting.", 'Xatolik');
+        error('Sarlavha va xabar matnini kiriting.', 'Xatolik');
         return false;
       }
       const nowMs = Date.now();
@@ -1171,36 +1532,53 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         return 0;
       }
       let imported = 0;
+      let skippedMissingMethod = 0;
       for (const docSnap of legacySnap.docs) {
         const d = docSnap.data();
         const amt = toIntUzs(d.amount);
         if (amt <= 0) continue;
+        if (!isValidEntryPaymentMethod(d.paymentMethod)) {
+          skippedMissingMethod += 1;
+          continue;
+        }
         const dateIso = normalizeDate(d.date);
-        await addDoc(collection(db, 'businesses', businessId, 'transactions'), {
-          txNumber: generateTxNumber(new Date(dateIso)),
+        const idemKey = `legacy_${docSnap.id}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        const res = await atomicCreateTransaction({
           businessId,
-          type: d.type === 'expense' ? 'expense' : 'income',
-          status: 'confirmed',
-          amount: amt,
-          date: dateIso,
-          category: String(d.category || (d.type === 'expense' ? 'Boshqa xarajatlar' : 'Boshqa kirim')).slice(0, 80),
-          paymentMethod: 'cash',
-          description: String(d.notes || d.description || 'Eski yozuvdan ko‘chirilgan').slice(0, 600),
-          createdByUid: user.uid,
-          createdByName: actorName.slice(0, 120),
-          createdAt: new Date().toISOString(),
+          actorUid: user.uid,
+          actorName,
+          actorRole: role,
+          values: {
+            type: d.type === 'expense' ? 'expense' : 'income',
+            amount: amt,
+            date: dateIso,
+            category: String(d.category || (d.type === 'expense' ? 'Boshqa xarajatlar' : 'Boshqa kirim')).slice(0, 80),
+            paymentMethod: d.paymentMethod,
+            description: String(d.notes || d.description || 'Eski yozuvdan ko‘chirilgan').slice(0, 600),
+          },
+          idempotencyKey: idemKey,
         });
-        imported += 1;
+        if (!res.duplicate) imported += 1;
       }
-      setLegacyCount(0);
-      await writeAuditLog('legacy_imported', 'business', businessId, { count: imported });
-      success(`${imported} ta eski yozuv ARTPRINT tizimiga ko'chirildi.`, 'Import yakunlandi');
+      setLegacyCount(skippedMissingMethod);
+      await writeAuditLog('legacy_imported', 'business', businessId, {
+        count: imported,
+        skippedMissingMethod,
+      });
+      if (skippedMissingMethod > 0) {
+        success(
+          `${imported} ta yozuv ko'chirildi. ${skippedMissingMethod} ta yozuvda to'lov turi ko'rsatilmagani uchun o'tkazib yuborildi.`,
+          'Import yakunlandi'
+        );
+      } else {
+        success(`${imported} ta eski yozuv ARTPRINT tizimiga ko'chirildi.`, 'Import yakunlandi');
+      }
       return imported;
     } catch (err: unknown) {
       error(getErrorMessage(err, "Eski yozuvlarni ko'chirib bo'lmadi."), 'Xatolik');
       return 0;
     }
-  }, [user, businessId, perms.isSuperAdmin, actorName, writeAuditLog, success, error]);
+  }, [user, businessId, perms.isSuperAdmin, actorName, role, writeAuditLog, success, error]);
 
   const contextValue = useMemo<PosDataContextValue>(
     () => ({
@@ -1212,6 +1590,11 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       auditLogs,
       notifications,
       summary,
+      ledgerAggregate,
+      ledgerInitialized,
+      ledgerReconciling,
+      hasMoreTransactions,
+      loadingMoreTransactions,
       dataLoading,
       role,
       isSuperAdmin: perms.isSuperAdmin,
@@ -1236,12 +1619,21 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       maxExpenseLimit,
       legacyCount,
       writeAuditLog,
+      loadMoreTransactions,
+      fetchRangeTransactions,
+      fetchDailySummaries,
+      reconcileLedger,
       addTransaction,
       updateTransaction,
       cancelTransaction,
       addCustomer,
       updateCustomer,
       deleteCustomer,
+      fetchCustomerHistory,
+      fetchCustomerDebts,
+      addCustomerDebt,
+      cancelCustomerDebt,
+      reconcileCustomer,
       updateBusinessSettings,
       createStaffUser,
       updateStaffMember,
@@ -1261,18 +1653,32 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       auditLogs,
       notifications,
       summary,
+      ledgerAggregate,
+      ledgerInitialized,
+      ledgerReconciling,
+      hasMoreTransactions,
+      loadingMoreTransactions,
       dataLoading,
       role,
       perms,
       maxExpenseLimit,
       legacyCount,
       writeAuditLog,
+      loadMoreTransactions,
+      fetchRangeTransactions,
+      fetchDailySummaries,
+      reconcileLedger,
       addTransaction,
       updateTransaction,
       cancelTransaction,
       addCustomer,
       updateCustomer,
       deleteCustomer,
+      fetchCustomerHistory,
+      fetchCustomerDebts,
+      addCustomerDebt,
+      cancelCustomerDebt,
+      reconcileCustomer,
       updateBusinessSettings,
       createStaffUser,
       updateStaffMember,
@@ -1285,11 +1691,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  return (
-    <PosDataContext.Provider value={contextValue}>
-      {children}
-    </PosDataContext.Provider>
-  );
+  return <PosDataContext.Provider value={contextValue}>{children}</PosDataContext.Provider>;
 }
 
 export function usePosData() {

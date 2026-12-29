@@ -1,14 +1,18 @@
 "use client";
 
 import * as React from 'react';
-import { FileSpreadsheet, Printer } from 'lucide-react';
+import { FileSpreadsheet, Printer, Loader2 } from 'lucide-react';
 import { AppShell } from '@/components/pos/AppShell';
 import { AccessDenied } from '@/components/pos/AccessDenied';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { usePosData } from '@/contexts/PosDataContext';
 import { useAlert } from '@/contexts/AlertContext';
-import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '@/types';
+import {
+  MISSING_PAYMENT_METHOD_LABEL,
+  PAYMENT_METHOD_LABELS,
+  type PosTransaction,
+} from '@/types';
 import { formatUzs, toIntUzs } from '@/lib/currencyUtils';
 import {
   formatDateUz,
@@ -20,7 +24,7 @@ import {
 } from '@/lib/dateUtils';
 import { exportSummaryRowsToExcel } from '@/lib/exportPosUtils';
 
-type ReportTab = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'pnl' | 'categories' | 'methods';
+type ReportTab = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'pnl' | 'categories' | 'methods' | 'debts';
 
 const REPORT_TABS: ReadonlyArray<{ id: ReportTab; label: string }> = [
   { id: 'daily', label: 'Kunlik' },
@@ -30,29 +34,79 @@ const REPORT_TABS: ReadonlyArray<{ id: ReportTab; label: string }> = [
   { id: 'pnl', label: 'Foyda va zarar' },
   { id: 'categories', label: "Toifalar bo'yicha xarajatlar" },
   { id: 'methods', label: "To'lov usullari" },
+  { id: 'debts', label: 'Mijoz qarzlari' },
 ];
 
 export default function ReportsPage() {
-  const { transactions, summary, canViewFullFinance } = usePosData();
+  const {
+    transactions,
+    customers,
+    summary,
+    hasMoreTransactions,
+    fetchRangeTransactions,
+    canViewFullFinance,
+  } = usePosData();
   const { success, info } = useAlert();
 
   const [tab, setTab] = React.useState<ReportTab>('pnl');
   const [dateFrom, setDateFrom] = React.useState(shiftDateKey(toTashkentDateKey(), -30));
   const [dateTo, setDateTo] = React.useState(toTashkentDateKey());
+  const [fullRangeTxs, setFullRangeTxs] = React.useState<PosTransaction[] | null>(null);
+  const [loadingRange, setLoadingRange] = React.useState(false);
+
+  React.useEffect(() => {
+    setFullRangeTxs(null);
+  }, [dateFrom, dateTo]);
+
+  const sourceTransactions = fullRangeTxs ?? transactions;
 
   const activeTxs = React.useMemo(() => {
     const rawFrom = dateFrom && dateTo && dateFrom > dateTo ? dateTo : dateFrom;
     const rawTo = dateFrom && dateTo && dateFrom > dateTo ? dateFrom : dateTo;
     const sMs = rawFrom ? tashkentStartOfDay(rawFrom).getTime() : null;
     const eMs = rawTo ? tashkentEndOfDay(rawTo).getTime() : null;
-    return transactions.filter((tx) => {
+    return sourceTransactions.filter((tx) => {
       if (tx.status === 'cancelled' || tx.type === 'transfer') return false;
       const ms = new Date(tx.date).getTime();
       if (sMs !== null && ms < sMs) return false;
       if (eMs !== null && ms > eMs) return false;
       return true;
     });
-  }, [transactions, dateFrom, dateTo]);
+  }, [sourceTransactions, dateFrom, dateTo]);
+
+  const debtRows = React.useMemo(() => {
+    return customers
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone || '—',
+        totalDebt: toIntUzs(c.totalDebt),
+        totalPaid: toIntUzs(c.totalPaid),
+        debtBalance: toIntUzs(c.debtBalance),
+      }))
+      .filter((c) => c.totalDebt > 0 || c.totalPaid > 0 || c.debtBalance !== 0)
+      .sort((a, b) => b.debtBalance - a.debtBalance);
+  }, [customers]);
+
+  const totalDebtBalance = React.useMemo(
+    () => debtRows.reduce((acc, r) => acc + Math.max(0, r.debtBalance), 0),
+    [debtRows]
+  );
+
+  const handleLoadFullRange = async () => {
+    const rawFrom = dateFrom && dateTo && dateFrom > dateTo ? dateTo : dateFrom;
+    const rawTo = dateFrom && dateTo && dateFrom > dateTo ? dateFrom : dateTo;
+    const startIso = rawFrom ? tashkentStartOfDay(rawFrom).toISOString() : undefined;
+    const endIso = rawTo ? tashkentEndOfDay(rawTo).toISOString() : undefined;
+    setLoadingRange(true);
+    try {
+      const list = await fetchRangeTransactions(startIso, endIso);
+      setFullRangeTxs(list);
+      success(`${list.length.toLocaleString('ru-RU')} ta tranzaksiya to'liq davr bo'yicha yuklandi.`, 'Tayyor');
+    } finally {
+      setLoadingRange(false);
+    }
+  };
 
   const totals = React.useMemo(() => {
     let income = 0;
@@ -138,26 +192,29 @@ export default function ReportsPage() {
   }, [activeTxs, totals.income]);
 
   const paymentMethodRows = React.useMemo(() => {
-    const methods: PaymentMethod[] = ['cash', 'card', 'bank'];
-    return methods.map((m) => {
-      let income = 0;
-      let expense = 0;
-      let count = 0;
-      for (const tx of activeTxs) {
-        if (tx.paymentMethod !== m) continue;
-        count += 1;
-        if (tx.type === 'income') income += toIntUzs(tx.amount);
-        else if (tx.type === 'expense') expense += toIntUzs(tx.amount);
-      }
-      return {
-        method: m,
-        label: PAYMENT_METHOD_LABELS[m],
-        income,
-        expense,
-        net: income - expense,
-        count,
-      };
-    });
+    const keys: Array<'cash' | 'card' | 'bank' | 'missing'> = ['cash', 'card', 'bank', 'missing'];
+    return keys
+      .map((m) => {
+        let income = 0;
+        let expense = 0;
+        let count = 0;
+        for (const tx of activeTxs) {
+          const txKey = tx.paymentMethod ?? 'missing';
+          if (txKey !== m) continue;
+          count += 1;
+          if (tx.type === 'income') income += toIntUzs(tx.amount);
+          else if (tx.type === 'expense') expense += toIntUzs(tx.amount);
+        }
+        return {
+          method: m,
+          label: m === 'missing' ? MISSING_PAYMENT_METHOD_LABEL : PAYMENT_METHOD_LABELS[m],
+          income,
+          expense,
+          net: income - expense,
+          count,
+        };
+      })
+      .filter((row) => row.method === 'cash' || row.method === 'card' || row.count > 0);
   }, [activeTxs]);
 
   const handleExport = async () => {
@@ -184,6 +241,14 @@ export default function ReportsPage() {
         'Chiqim (UZS)': r.expense,
         'Sof farq (UZS)': r.net,
       }));
+    } else if (tab === 'debts') {
+      rows = debtRows.map((r) => ({
+        Mijoz: r.name,
+        Telefon: r.phone,
+        'Jami qarz (UZS)': r.totalDebt,
+        "To'langan (UZS)": r.totalPaid,
+        "Qarz qoldig'i (UZS)": r.debtBalance,
+      }));
     } else {
       rows = [
         { "Ko'rsatkich": 'Jami kirim', 'Summa (UZS)': totals.income },
@@ -191,6 +256,7 @@ export default function ReportsPage() {
         { "Ko'rsatkich": 'Sof foyda', 'Summa (UZS)': totals.profit },
         { "Ko'rsatkich": 'Joriy naqd kassa balansi', 'Summa (UZS)': summary.cashBalance },
         { "Ko'rsatkich": 'Joriy bank/karta balansi', 'Summa (UZS)': summary.bankBalance },
+        { "Ko'rsatkich": 'Jami mijoz qarzlari', 'Summa (UZS)': totalDebtBalance },
       ];
     }
     if (rows.length === 0) {
@@ -253,22 +319,45 @@ export default function ReportsPage() {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted-foreground">Sana oralig&apos;i:</span>
-            <Input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="h-9 w-36 text-xs"
-            />
-            <span className="text-xs text-muted-foreground">—</span>
-            <Input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="h-9 w-36 text-xs"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">Sana oralig&apos;i:</span>
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="h-9 w-36 text-xs"
+              />
+              <span className="text-xs text-muted-foreground">—</span>
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="h-9 w-36 text-xs"
+              />
+            </div>
+
+            {hasMoreTransactions && tab !== 'debts' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingRange}
+                onClick={() => void handleLoadFullRange()}
+                className="h-9 text-xs gap-1.5"
+              >
+                {loadingRange && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {fullRangeTxs
+                  ? `To'liq yuklangan (${fullRangeTxs.length.toLocaleString('ru-RU')} ta)`
+                  : "To'liq davrni yuklash"}
+              </Button>
+            )}
           </div>
+          {hasMoreTransactions && !fullRangeTxs && tab !== 'debts' && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+              Eslatma: hozircha oxirgi yuklangan {transactions.length} ta yozuv ko&apos;rsatilmoqda. Yillik yoki uzoq davr uchun &quot;To&apos;liq davrni yuklash&quot; tugmasini bosing.
+            </p>
+          )}
         </div>
 
         {/* Summary KPI Strip */}
@@ -391,8 +480,13 @@ export default function ReportsPage() {
               <div className="lg:col-span-2 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-muted-foreground">
                   Joriy balans (boshlang&apos;ich qoldiq + kirim − chiqim + o&apos;tkazmalar): Naqd{' '}
-                  <strong className="font-mono text-foreground">{formatUzs(summary.cashBalance)}</strong> · Bank/Karta{' '}
+                  <strong className="font-mono text-foreground">{formatUzs(summary.cashBalance)}</strong> · Karta/Bank{' '}
                   <strong className="font-mono text-foreground">{formatUzs(summary.bankBalance)}</strong>
+                  {summary.missingPaymentMethodCount > 0 && (
+                    <span className="ml-2 text-amber-600 dark:text-amber-400 font-medium">
+                      · To&apos;lov turi ko&apos;rsatilmagan: {summary.missingPaymentMethodCount} ta
+                    </span>
+                  )}
                 </div>
                 <div className="text-base font-bold">
                   Sof foyda:{' '}
@@ -467,6 +561,52 @@ export default function ReportsPage() {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {tab === 'debts' && (
+            <div className="overflow-x-auto">
+              <div className="px-4 py-3 border-b border-border bg-muted/20 flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">Qarz tarixi mavjud mijozlar: {debtRows.length} ta</span>
+                <span className="font-mono font-bold text-red-600">
+                  Jami qarzdorlik: {formatUzs(totalDebtBalance)}
+                </span>
+              </div>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40 text-left text-xs font-semibold text-muted-foreground">
+                    <th className="py-3 px-4">Mijoz</th>
+                    <th className="py-3 px-4">Telefon</th>
+                    <th className="py-3 px-4 text-right">Jami qarz</th>
+                    <th className="py-3 px-4 text-right">To&apos;langan</th>
+                    <th className="py-3 px-4 text-right">Qoldiq</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {debtRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-muted-foreground">
+                        Hozircha mijoz qarzlari qayd etilmagan.
+                      </td>
+                    </tr>
+                  ) : (
+                    debtRows.map((row) => (
+                      <tr key={row.id} className="hover:bg-muted/30">
+                        <td className="py-3 px-4 font-medium">{row.name}</td>
+                        <td className="py-3 px-4 font-mono text-xs text-muted-foreground">{row.phone}</td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-foreground">
+                          {formatUzs(row.totalDebt)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-600">
+                          {formatUzs(row.totalPaid)}
+                        </td>
+                        <td className={`py-3 px-4 text-right font-mono font-bold tabular-nums ${row.debtBalance > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                          {formatUzs(row.debtBalance)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

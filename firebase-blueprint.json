@@ -21,7 +21,7 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "email": { "type": "string", "maxLength": 160 },
         "phone": { "type": "string", "maxLength": 40 },
-        "role": { "type": "string", "enum": ["super_admin", "boss", "employee"] },
+        "role": { "type": "string", "enum": ["super_admin", "boss", "employee", "admin", "cashier"] },
         "active": { "type": "boolean" },
         "mustChangePassword": { "type": "boolean" },
         "currency": { "type": "string", "enum": ["UZS"] },
@@ -31,127 +31,25 @@
       },
       "required": ["businessId", "role", "currency"]
     },
-    "PlatformUser": {
-      "title": "PlatformUser",
-      "description": "Server-managed platform administrator record strictly separated from tenant business roles.",
+    "LegacyTransaction": {
+      "title": "LegacyTransaction",
+      "description": "Read-only legacy single-user SpendSense transaction preserved for idempotent migration into ARTPRINT.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["platform_super_admin", "platform_support"] },
-        "status": { "type": "string", "enum": ["active", "suspended", "blocked"] },
-        "email": { "type": "string", "maxLength": 160 },
-        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "mfaEnabled": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "role", "status", "email", "displayName", "createdAt", "updatedAt"]
-    },
-    "BusinessMembership": {
-      "title": "BusinessMembership",
-      "description": "Global authoritative membership index linking a user UID to a single business tenant and role.",
-      "type": "object",
-      "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["business_owner", "business_admin", "business_employee"] },
-        "status": { "type": "string", "enum": ["active", "suspended", "blocked"] },
-        "canAddTransactions": { "type": "boolean" },
-        "maxExpenseAmount": { "type": "integer" },
-        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "mustChangePassword": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["businessId", "uid", "role", "status", "canAddTransactions", "maxExpenseAmount", "displayName", "mustChangePassword", "createdAt", "updatedAt"]
-    },
-    "BusinessModule": {
-      "title": "BusinessModule",
-      "description": "Per-business module enable/disable state. Disabling hides UI and blocks API writes without deleting data.",
-      "type": "object",
-      "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "moduleKey": { "type": "string", "enum": ["dashboard", "income", "expenses", "transactions", "customers", "reports", "employee_reports", "users", "settings", "audit"] },
-        "enabled": { "type": "boolean" },
-        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["businessId", "moduleKey", "enabled", "updatedByUid", "updatedAt"]
-    },
-    "Subscription": {
-      "title": "Subscription",
-      "description": "Server-managed business SaaS subscription record (integer UZS, minimum 100,000 UZS/month).",
-      "type": "object",
-      "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "planId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "monthlyPriceUzs": { "type": "integer" },
-        "status": { "type": "string", "enum": ["pending_activation", "active", "past_due", "suspended", "cancelled"] },
-        "currentPeriodStart": { "type": "string", "format": "date-time" },
-        "currentPeriodEnd": { "type": "string", "format": "date-time" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["businessId", "planId", "monthlyPriceUzs", "status", "currentPeriodStart", "currentPeriodEnd", "createdAt", "updatedAt"]
-    },
-    "SubscriptionPayment": {
-      "title": "SubscriptionPayment",
-      "description": "Immutable server-recorded manual subscription payment entry in integer UZS.",
-      "type": "object",
-      "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "subscriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "amountUzs": { "type": "integer" },
-        "paymentMethod": { "type": "string", "enum": ["manual_cash", "manual_bank", "manual_card"] },
-        "reference": { "type": "string", "maxLength": 120 },
-        "notes": { "type": "string", "maxLength": 500 },
-        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "paidAt": { "type": "string", "format": "date-time" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["businessId", "subscriptionId", "amountUzs", "paymentMethod", "recordedByUid", "paidAt", "createdAt"]
-    },
-    "SupportAccessGrant": {
-      "title": "SupportAccessGrant",
-      "description": "Time-limited, owner-authorized, audited grant allowing platform_support to read one tenant's financial records.",
-      "type": "object",
-      "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "supportUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "grantedByOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "reason": { "type": "string", "minLength": 5, "maxLength": 500 },
-        "status": { "type": "string", "enum": ["active", "revoked"] },
-        "expiresAt": { "type": "string", "format": "date-time" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "revokedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["businessId", "supportUid", "grantedByOwnerUid", "reason", "status", "expiresAt", "createdAt"]
-    },
-    "PlatformAuditLog": {
-      "title": "PlatformAuditLog",
-      "description": "Immutable server-written platform-level audit log.",
-      "type": "object",
-      "properties": {
-        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "actorRole": { "type": "string", "enum": ["platform_super_admin", "platform_support"] },
-        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "businessId": { "type": "string", "maxLength": 128 },
-        "metadata": { "type": "object" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["actorUid", "actorRole", "action", "targetType", "targetId", "createdAt"]
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "category": { "type": "string" },
+        "notes": { "type": "string" },
+        "description": { "type": "string" }
+      }
     },
     "Business": {
       "title": "Business",
-      "description": "ARTPRINT / AnjurXKassa tenant workspace profile, status, modules, opening balances, and categories.",
+      "description": "Single-business ARTPRINT workspace profile, opening balances, and categories.",
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "slug": { "type": "string", "minLength": 3, "maxLength": 64 },
-        "status": { "type": "string", "enum": ["active", "suspended", "blocked", "pending_setup"] },
-        "selectedModules": { "type": "array" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "phone": { "type": "string", "maxLength": 40 },
         "address": { "type": "string", "maxLength": 240 },
@@ -164,58 +62,92 @@
       },
       "required": ["name", "ownerId", "openingCashBalance", "openingBankBalance"]
     },
-    "RegisterClosing": {
-      "title": "RegisterClosing",
-      "description": "Immutable persisted end-of-day cash/bank register closing snapshot in integer UZS.",
+    "LedgerAggregate": {
+      "title": "LedgerAggregate",
+      "description": "Atomically maintained O(1) ledger aggregate storing cumulative integer UZS counters across unlimited historical transactions.",
       "type": "object",
       "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "closingDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-        "openingCashBalance": { "type": "integer" },
-        "openingBankBalance": { "type": "integer" },
-        "expectedCashBalance": { "type": "integer" },
-        "expectedBankBalance": { "type": "integer" },
-        "countedCashBalance": { "type": "integer" },
-        "countedBankBalance": { "type": "integer" },
-        "cashVariance": { "type": "integer" },
-        "bankVariance": { "type": "integer" },
-        "transactionCount": { "type": "integer" },
-        "closedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "closedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "notes": { "type": "string", "maxLength": 600 },
-        "status": { "type": "string", "enum": ["closed"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "schemaVersion": { "type": "integer" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "totalIncome": { "type": "integer" },
+        "totalExpense": { "type": "integer" },
+        "cashIncome": { "type": "integer" },
+        "cashExpense": { "type": "integer" },
+        "cashTransferIn": { "type": "integer" },
+        "cashTransferOut": { "type": "integer" },
+        "bankIncome": { "type": "integer" },
+        "bankExpense": { "type": "integer" },
+        "bankTransferIn": { "type": "integer" },
+        "bankTransferOut": { "type": "integer" },
+        "unclassifiedIncome": { "type": "integer" },
+        "unclassifiedExpense": { "type": "integer" },
+        "missingPaymentMethodCount": { "type": "integer" },
+        "confirmedCount": { "type": "integer" },
+        "cancelledCount": { "type": "integer" },
+        "totalCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastTxId": { "type": "string", "maxLength": 128 },
+        "lastReconciledAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["businessId", "closingDate", "openingCashBalance", "openingBankBalance", "expectedCashBalance", "expectedBankBalance", "countedCashBalance", "countedBankBalance", "cashVariance", "bankVariance", "transactionCount", "closedByUid", "closedByName", "status", "createdAt"]
+      "required": [
+        "schemaVersion", "businessId",
+        "totalIncome", "totalExpense",
+        "cashIncome", "cashExpense", "cashTransferIn", "cashTransferOut",
+        "bankIncome", "bankExpense", "bankTransferIn", "bankTransferOut",
+        "confirmedCount", "cancelledCount", "totalCount", "updatedAt"
+      ]
     },
-    "TransactionCounter": {
-      "title": "TransactionCounter",
-      "description": "Per-business, per-day monotonic sequence counter for unique transaction numbering.",
+    "DailySummary": {
+      "title": "DailySummary",
+      "description": "Atomically maintained Asia/Tashkent daily financial rollup in integer UZS.",
       "type": "object",
       "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "dateKey": { "type": "string", "pattern": "^\\d{6}$" },
-        "lastSequence": { "type": "integer" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "totalIncome": { "type": "integer" },
+        "totalExpense": { "type": "integer" },
+        "cashIncome": { "type": "integer" },
+        "cashExpense": { "type": "integer" },
+        "bankIncome": { "type": "integer" },
+        "bankExpense": { "type": "integer" },
+        "cashTransferIn": { "type": "integer" },
+        "cashTransferOut": { "type": "integer" },
+        "bankTransferIn": { "type": "integer" },
+        "bankTransferOut": { "type": "integer" },
+        "unclassifiedIncome": { "type": "integer" },
+        "unclassifiedExpense": { "type": "integer" },
+        "missingPaymentMethodCount": { "type": "integer" },
+        "confirmedCount": { "type": "integer" },
+        "cancelledCount": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["businessId", "dateKey", "lastSequence", "updatedAt"]
+      "required": [
+        "businessId", "dateKey",
+        "totalIncome", "totalExpense",
+        "cashIncome", "cashExpense",
+        "bankIncome", "bankExpense",
+        "cashTransferIn", "cashTransferOut",
+        "bankTransferIn", "bankTransferOut",
+        "confirmedCount", "cancelledCount", "updatedAt"
+      ]
     },
     "IdempotencyKey": {
       "title": "IdempotencyKey",
-      "description": "Immutable idempotency guard preventing duplicate financial transaction writes.",
+      "description": "Immutable idempotency guard preventing duplicate financial transactions and customer debt writes.",
       "type": "object",
       "properties": {
         "key": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operationType": { "type": "string", "enum": ["transaction_create", "customer_debt"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["key", "businessId", "transactionId", "actorUid", "createdAt"]
     },
     "Member": {
       "title": "Member",
-      "description": "Authoritative RBAC membership record inside a business workspace.",
+      "description": "Authoritative RBAC membership record inside the ARTPRINT workspace.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -223,7 +155,7 @@
         "email": { "type": "string", "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "phone": { "type": "string", "maxLength": 40 },
-        "role": { "type": "string", "enum": ["super_admin", "boss", "employee"] },
+        "role": { "type": "string", "enum": ["super_admin", "boss", "employee", "admin", "cashier"] },
         "canAddTransactions": { "type": "boolean" },
         "maxExpenseAmount": { "type": "integer" },
         "active": { "type": "boolean" },
@@ -235,7 +167,7 @@
     },
     "UsernameEntry": {
       "title": "UsernameEntry",
-      "description": "Unique username reservation inside a business workspace.",
+      "description": "Unique username reservation inside the ARTPRINT workspace.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -243,6 +175,82 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "username", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial POS transaction stored in integer UZS. Cancelled records are permanently immutable.",
+      "type": "object",
+      "properties": {
+        "txNumber": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense", "transfer"] },
+        "status": { "type": "string", "enum": ["confirmed", "cancelled"] },
+        "amount": { "type": "integer" },
+        "date": { "type": "string", "format": "date-time" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentMethod": { "type": "string", "enum": ["cash", "card", "bank"], "description": "Mandatory cash/card for all new & edited entries; bank/omitted preserved strictly for legacy records." },
+        "toPaymentMethod": { "type": "string", "enum": ["cash", "card", "bank"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "cancelledReason": { "type": "string", "maxLength": 300 },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancelledByUid": { "type": "string", "maxLength": 128 },
+        "cancelledByName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["txNumber", "businessId", "type", "status", "amount", "date", "category", "createdByUid", "createdByName", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "ARTPRINT business customer directory entry with atomic debt aggregates.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 500 },
+        "totalDebt": { "type": "integer" },
+        "totalPaid": { "type": "integer" },
+        "debtBalance": { "type": "integer" },
+        "debtEntryCount": { "type": "integer" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "name", "createdByUid", "createdAt"]
+    },
+    "CustomerDebtEntry": {
+      "title": "CustomerDebtEntry",
+      "description": "Immutable-by-delete customer debt, repayment (linked to POS income tx), or adjustment record in integer UZS.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["debt", "payment", "adjustment"] },
+        "status": { "type": "string", "enum": ["confirmed", "cancelled"] },
+        "amount": { "type": "integer" },
+        "adjustmentDirection": { "type": "string", "enum": ["increase", "decrease"] },
+        "paymentMethod": { "type": "string", "enum": ["cash", "card", "bank"] },
+        "linkedTransactionId": { "type": "string", "maxLength": 128 },
+        "linkedTxNumber": { "type": "string", "maxLength": 32 },
+        "date": { "type": "string", "format": "date-time" },
+        "description": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "cancelledReason": { "type": "string", "maxLength": 300 },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancelledByUid": { "type": "string", "maxLength": 128 },
+        "cancelledByName": { "type": "string", "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["businessId", "customerId", "type", "status", "amount", "date", "createdByUid", "createdByName", "createdAt"]
     },
     "EmployeeReport": {
       "title": "EmployeeReport",
@@ -297,46 +305,10 @@
         "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "senderName": { "type": "string", "maxLength": 120 },
         "senderRole": { "type": "string", "enum": ["super_admin", "boss"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessId", "title", "message", "target", "senderUid", "createdAt"]
-    },
-    "Transaction": {
-      "title": "Transaction",
-      "description": "Financial POS transaction stored in integer UZS.",
-      "type": "object",
-      "properties": {
-        "txNumber": { "type": "string", "minLength": 3, "maxLength": 32 },
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "type": { "type": "string", "enum": ["income", "expense", "transfer"] },
-        "status": { "type": "string", "enum": ["confirmed", "cancelled"] },
-        "amount": { "type": "integer" },
-        "date": { "type": "string", "format": "date-time" },
-        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "paymentMethod": { "type": "string", "enum": ["cash", "card", "bank"] },
-        "toPaymentMethod": { "type": "string", "enum": ["cash", "card", "bank"] },
-        "customerId": { "type": "string", "maxLength": 128 },
-        "customerName": { "type": "string", "maxLength": 140 },
-        "description": { "type": "string", "maxLength": 600 },
-        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["txNumber", "businessId", "type", "status", "amount", "date", "category", "paymentMethod", "createdByUid", "createdByName", "createdAt"]
-    },
-    "Customer": {
-      "title": "Customer",
-      "description": "ARTPRINT business customer directory entry.",
-      "type": "object",
-      "properties": {
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
-        "phone": { "type": "string", "maxLength": 40 },
-        "note": { "type": "string", "maxLength": 500 },
-        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["businessId", "name", "createdByUid", "createdAt"]
     }
   },
   "firestore": {
@@ -344,57 +316,33 @@
       "schema": { "$ref": "#/entities/SystemConfig" },
       "description": "Immutable singleton marker for ARTPRINT workspace bootstrap."
     },
-    "/platformUsers/{uid}": {
-      "schema": { "$ref": "#/entities/PlatformUser" },
-      "description": "Server-managed platform administrator records (deny client writes)."
-    },
-    "/businessMemberships/{membershipId}": {
-      "schema": { "$ref": "#/entities/BusinessMembership" },
-      "description": "Global authoritative membership records linking UID to tenant businessId."
-    },
-    "/subscriptions/{businessId}": {
-      "schema": { "$ref": "#/entities/Subscription" },
-      "description": "Server-managed subscription records (minimum 100,000 UZS/month, deny client writes)."
-    },
-    "/subscriptionPayments/{paymentId}": {
-      "schema": { "$ref": "#/entities/SubscriptionPayment" },
-      "description": "Immutable server-recorded manual subscription payments (deny client writes)."
-    },
-    "/supportAccessGrants/{grantId}": {
-      "schema": { "$ref": "#/entities/SupportAccessGrant" },
-      "description": "Owner-issued, time-limited, audited support access grants for tenant finance."
-    },
-    "/platformAuditLogs/{logId}": {
-      "schema": { "$ref": "#/entities/PlatformAuditLog" },
-      "description": "Immutable platform-level audit trail (deny client writes)."
-    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user account mapping to workspace and role."
     },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/LegacyTransaction" },
+      "description": "Read-only legacy single-user transactions preserved for idempotent migration."
+    },
     "/businesses/{businessId}": {
       "schema": { "$ref": "#/entities/Business" },
-      "description": "Tenant workspace profile, status, modules, opening balances, and categories."
+      "description": "ARTPRINT workspace profile, opening balances, and categories."
     },
-    "/businesses/{businessId}/modules/{moduleKey}": {
-      "schema": { "$ref": "#/entities/BusinessModule" },
-      "description": "Per-business module toggle state (disabling preserves data)."
+    "/businesses/{businessId}/meta/ledger": {
+      "schema": { "$ref": "#/entities/LedgerAggregate" },
+      "description": "Atomically maintained O(1) ledger aggregate across all historical transactions."
     },
-    "/businesses/{businessId}/registerClosings/{closingId}": {
-      "schema": { "$ref": "#/entities/RegisterClosing" },
-      "description": "Immutable persisted end-of-day register closings."
-    },
-    "/businesses/{businessId}/counters/{counterId}": {
-      "schema": { "$ref": "#/entities/TransactionCounter" },
-      "description": "Per-business monotonic sequence counter for unique txNumber generation."
+    "/businesses/{businessId}/dailySummaries/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailySummary" },
+      "description": "Asia/Tashkent daily accounting rollup summaries."
     },
     "/businesses/{businessId}/idempotencyKeys/{key}": {
       "schema": { "$ref": "#/entities/IdempotencyKey" },
-      "description": "Immutable idempotency keys preventing duplicate financial transactions."
+      "description": "Immutable idempotency guards preventing duplicate financial writes."
     },
     "/businesses/{businessId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/Member" },
-      "description": "Authoritative RBAC membership records."
+      "description": "Authoritative RBAC membership records (list restricted to Boss/Super Admin)."
     },
     "/businesses/{businessId}/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameEntry" },
@@ -406,7 +354,11 @@
     },
     "/businesses/{businessId}/customers/{customerId}": {
       "schema": { "$ref": "#/entities/Customer" },
-      "description": "Business customer directory."
+      "description": "Business customer directory with atomic debt aggregates."
+    },
+    "/businesses/{businessId}/customers/{customerId}/debtEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CustomerDebtEntry" },
+      "description": "Customer debt, repayment, and adjustment ledger entries."
     },
     "/businesses/{businessId}/employeeReports/{reportId}": {
       "schema": { "$ref": "#/entities/EmployeeReport" },

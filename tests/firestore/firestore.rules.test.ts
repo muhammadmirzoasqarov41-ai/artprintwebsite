@@ -1,29 +1,483 @@
 /**
- * Firestore Security Rules Emulator Test Suite (AnjurXKassa Phase 1)
+ * ARTPRINT CRM — Firestore Security Rules Emulator Test Suite
  *
- * NOTE: Requires Java (JDK 11+) and `@firebase/rules-unit-testing` to run locally
- * against the Firebase Emulator Suite (`firebase.json`).
- *
- * NOT executed in the AI Studio container because `java` is not installed there.
- *
- * To run locally:
- *   1. Install OpenJDK 17+ (`brew install openjdk@17` or `sudo apt install openjdk-17-jre-headless`).
- *   2. Run: `npm install --save-dev @firebase/rules-unit-testing`
- *   3. Run: `firebase emulators:exec --only firestore "npx vitest run tests/firestore/firestore.rules.test.ts"`
+ * NOTE: Requires Java (OpenJDK 17+) and Firebase Firestore Emulator.
+ * Run locally with:
+ *   npx firebase emulators:exec --only firestore "npx vitest run --environment node tests/firestore/firestore.rules.test.ts"
  */
 
-export const FIRESTORE_RULES_TEST_CASES = [
-  'DENY unauthenticated read/write on /businesses/{id}, /customers, /transactions, /subscriptions, /platformUsers',
-  'DENY cross-tenant read/write from biz-b owner against biz-a transactions, customers, members, registerClosings',
-  'DENY client create/update/delete on /platformUsers/{uid}',
-  'DENY client create/update/delete on /businessMemberships/{id}',
-  'DENY client create/update/delete on /subscriptions/{businessId}',
-  'DENY client create/update/delete on /subscriptionPayments/{paymentId}',
-  'DENY client create/update/delete on /platformAuditLogs/{logId}',
-  'DENY platform_support modifying or extending /supportAccessGrants/{grantId} expiresAt',
-  'ALLOW business_owner creating active /supportAccessGrants with createdAt == request.time and expiresAt > request.time',
-  'DENY business_owner setting business status to active/suspended (server-managed lifecycle)',
-  'DENY updates or deletes on cancelled transactions and on /registerClosings/{closingId}',
-  'DENY shadow fields on Business, Transaction, Member, SupportAccessGrant, RegisterClosing',
-  'DENY transaction creation when required module (/modules/income or /modules/expenses) is disabled',
-] as const;
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+
+const PROJECT_ID = 'artprint-crm-rules-test';
+const BIZ_ID = 'owner_uid';
+const OWNER_UID = 'owner_uid';
+const BOSS_UID = 'boss_uid';
+const LEGACY_ADMIN_UID = 'legacy_admin_uid';
+const EMP_UID = 'emp_uid';
+const EMP2_UID = 'emp2_uid';
+const OUTSIDER_UID = 'outsider_uid';
+
+let testEnv: RulesTestEnvironment;
+
+beforeAll(async () => {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: { rules },
+  });
+});
+
+afterAll(async () => {
+  await testEnv?.cleanup();
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = '2026-12-25T10:00:00.000Z';
+
+    await setDoc(doc(db, 'system', 'config'), {
+      businessId: BIZ_ID,
+      primaryAdminUid: OWNER_UID,
+      initializedAt: now,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID), {
+      name: 'ARTPRINT',
+      ownerId: OWNER_UID,
+      openingCashBalance: 1_000_000,
+      openingBankBalance: 2_000_000,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'members', OWNER_UID), {
+      uid: OWNER_UID,
+      username: 'owner',
+      displayName: 'Owner',
+      role: 'super_admin',
+      canAddTransactions: true,
+      maxExpenseAmount: 0,
+      active: true,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'members', LEGACY_ADMIN_UID), {
+      uid: LEGACY_ADMIN_UID,
+      username: 'legacyadmin',
+      displayName: 'Legacy Admin',
+      role: 'admin',
+      canAddTransactions: true,
+      maxExpenseAmount: 0,
+      active: true,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'members', BOSS_UID), {
+      uid: BOSS_UID,
+      username: 'boss',
+      displayName: 'Boss',
+      role: 'boss',
+      canAddTransactions: true,
+      maxExpenseAmount: 500_000,
+      active: true,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'members', EMP_UID), {
+      uid: EMP_UID,
+      username: 'emp1',
+      displayName: 'Employee 1',
+      role: 'employee',
+      canAddTransactions: true,
+      maxExpenseAmount: 0,
+      active: true,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'members', EMP2_UID), {
+      uid: EMP2_UID,
+      username: 'emp2',
+      displayName: 'Employee 2',
+      role: 'employee',
+      canAddTransactions: false,
+      maxExpenseAmount: 0,
+      active: true,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+      txNumber: 'AP-261225-AAAAAA',
+      businessId: BIZ_ID,
+      type: 'income',
+      status: 'confirmed',
+      amount: 100_000,
+      date: now,
+      category: 'Banner',
+      paymentMethod: 'cash',
+      createdByUid: EMP_UID,
+      createdByName: 'Employee 1',
+      createdAt: now,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'transactions', 'tx_cancelled'), {
+      txNumber: 'AP-261225-BBBBBB',
+      businessId: BIZ_ID,
+      type: 'income',
+      status: 'cancelled',
+      amount: 50_000,
+      date: now,
+      category: 'Banner',
+      paymentMethod: 'cash',
+      createdByUid: OWNER_UID,
+      createdByName: 'Owner',
+      createdAt: now,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'customers', 'cust_1'), {
+      businessId: BIZ_ID,
+      name: 'Mega Stroy',
+      totalDebt: 300_000,
+      totalPaid: 100_000,
+      debtBalance: 200_000,
+      debtEntryCount: 2,
+      createdByUid: OWNER_UID,
+      createdAt: now,
+    });
+  });
+});
+
+describe('ARTPRINT Firestore Security Rules', () => {
+  it('blocks unauthenticated and outsider access everywhere', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    const outDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+    await assertFails(getDoc(doc(anonDb, 'businesses', BIZ_ID)));
+    await assertFails(getDoc(doc(outDb, 'businesses', BIZ_ID)));
+    await assertFails(getDocs(collection(outDb, 'businesses', BIZ_ID, 'transactions')));
+  });
+
+  it('protects employee PII: employees cannot list members collection', async () => {
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+
+    await assertSucceeds(getDoc(doc(empDb, 'businesses', BIZ_ID, 'members', EMP_UID)));
+    await assertFails(getDoc(doc(empDb, 'businesses', BIZ_ID, 'members', EMP2_UID)));
+    await assertFails(getDocs(collection(empDb, 'businesses', BIZ_ID, 'members')));
+    await assertSucceeds(getDocs(collection(bossDb, 'businesses', BIZ_ID, 'members')));
+  });
+
+  it('enforces transaction scoping, expense limits, transfer restriction, and immutability', async () => {
+    const now = '2026-12-25T11:00:00.000Z';
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    const emp2Db = testEnv.authenticatedContext(EMP2_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+
+    // All active members (including Employee 1 & 2) can read full transaction dataset
+    await assertSucceeds(getDocs(collection(empDb, 'businesses', BIZ_ID, 'transactions')));
+    await assertSucceeds(getDocs(collection(emp2Db, 'businesses', BIZ_ID, 'transactions')));
+
+    // Employee 1 can edit and cancel confirmed income/expense transactions (with active cash/card + uid attribution)
+    await assertSucceeds(
+      updateDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+        paymentMethod: 'card',
+        updatedAt: now,
+        updatedByUid: EMP_UID,
+        updatedByName: 'Employee 1',
+      })
+    );
+    // Reject editing paymentMethod to legacy 'bank'
+    await assertFails(
+      updateDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+        paymentMethod: 'bank',
+        updatedAt: now,
+        updatedByUid: EMP_UID,
+        updatedByName: 'Employee 1',
+      })
+    );
+    // Employee 2 (canAddTransactions: false) cannot edit or cancel
+    await assertFails(
+      updateDoc(doc(emp2Db, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+        amount: 99_000,
+        updatedAt: now,
+        updatedByUid: EMP2_UID,
+        updatedByName: 'Employee 2',
+      })
+    );
+
+    // Employee 1 cannot create transfer
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_tr'), {
+        txNumber: 'AP-261225-TR0001',
+        businessId: BIZ_ID,
+        type: 'transfer',
+        status: 'confirmed',
+        amount: 50_000,
+        date: now,
+        category: "Ichki o'tkazma",
+        paymentMethod: 'cash',
+        toPaymentMethod: 'card',
+        createdByUid: EMP_UID,
+        createdByName: 'Employee 1',
+        createdAt: now,
+      })
+    );
+
+    // Creating income without paymentMethod or with legacy 'bank' MUST fail
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_no_pm'), {
+        txNumber: 'AP-261225-NOPM01',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: now,
+        category: 'Banner',
+        createdByUid: EMP_UID,
+        createdByName: 'Employee 1',
+        createdAt: now,
+      })
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_bank_new'), {
+        txNumber: 'AP-261225-BANK01',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: now,
+        category: 'Banner',
+        paymentMethod: 'bank',
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: now,
+      })
+    );
+
+    // Creating tx with invalid ISO date string MUST fail
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_bad_date'), {
+        txNumber: 'AP-261225-BADDT1',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: 'not-a-date',
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: EMP_UID,
+        createdByName: 'Employee 1',
+        createdAt: now,
+      })
+    );
+
+    // Cancelling without reason or with < 3 chars MUST fail
+    await assertFails(
+      updateDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+        status: 'cancelled',
+        cancelledReason: 'ok',
+        cancelledAt: now,
+        cancelledByUid: EMP_UID,
+        cancelledByName: 'Employee 1',
+      })
+    );
+    await assertFails(
+      updateDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+        status: 'cancelled',
+        cancelledAt: now,
+        cancelledByUid: EMP_UID,
+        cancelledByName: 'Employee 1',
+      })
+    );
+
+    // Employee 1 can cancel confirmed income/expense via soft-delete with valid reason (>=3 chars)
+    await assertSucceeds(
+      updateDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp1'), {
+        status: 'cancelled',
+        cancelledReason: 'Test cancel',
+        cancelledAt: now,
+        cancelledByUid: EMP_UID,
+        cancelledByName: 'Employee 1',
+      })
+    );
+
+    // Employee 2 (canAddTransactions: false) cannot create income
+    await assertFails(
+      setDoc(doc(emp2Db, 'businesses', BIZ_ID, 'transactions', 'tx_emp2'), {
+        txNumber: 'AP-261225-E20001',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: now,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: EMP2_UID,
+        createdByName: 'Employee 2',
+        createdAt: now,
+      })
+    );
+
+    // Boss expense limit enforced on create AND on edit (500,000 max)
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_over'), {
+        txNumber: 'AP-261225-OVER01',
+        businessId: BIZ_ID,
+        type: 'expense',
+        status: 'confirmed',
+        amount: 600_000,
+        date: now,
+        category: 'Siyoh',
+        paymentMethod: 'cash',
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: now,
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_boss_ok'), {
+        txNumber: 'AP-261225-OK0001',
+        businessId: BIZ_ID,
+        type: 'expense',
+        status: 'confirmed',
+        amount: 200_000,
+        date: now,
+        category: 'Siyoh',
+        paymentMethod: 'cash',
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: now,
+      })
+    );
+    await assertFails(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_boss_ok'), {
+        amount: 700_000,
+        paymentMethod: 'cash',
+        updatedAt: now,
+        updatedByUid: BOSS_UID,
+        updatedByName: 'Boss',
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_boss_ok'), {
+        amount: 450_000,
+        paymentMethod: 'card',
+        updatedAt: now,
+        updatedByUid: BOSS_UID,
+        updatedByName: 'Boss',
+      })
+    );
+
+    // Cancelled tx is immutable even for Super Admin; delete always denied
+    await assertFails(updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_cancelled'), { amount: 1 }));
+    await assertFails(deleteDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp1')));
+  });
+
+  it('prevents deleting customers with non-zero debt, blocks employee debt access, and enforces cash/card on debt payments', async () => {
+    const now = '2026-12-25T11:00:00.000Z';
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    await assertFails(getDocs(collection(empDb, 'businesses', BIZ_ID, 'customers')));
+    await assertFails(deleteDoc(doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_1')));
+
+    // Debt payment without paymentMethod or with legacy 'bank' must fail
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'pay_missing'), {
+        businessId: BIZ_ID,
+        customerId: 'cust_1',
+        type: 'payment',
+        status: 'confirmed',
+        amount: 50_000,
+        date: now,
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: now,
+      })
+    );
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'pay_bank'), {
+        businessId: BIZ_ID,
+        customerId: 'cust_1',
+        type: 'payment',
+        status: 'confirmed',
+        amount: 50_000,
+        paymentMethod: 'bank',
+        date: now,
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: now,
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'pay_card'), {
+        businessId: BIZ_ID,
+        customerId: 'cust_1',
+        type: 'payment',
+        status: 'confirmed',
+        amount: 50_000,
+        paymentMethod: 'card',
+        date: now,
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: now,
+      })
+    );
+    // Super Admin cannot cancel debt entry with short reason (< 3 chars) or spoofed uid
+    await assertFails(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'pay_card'), {
+        status: 'cancelled',
+        cancelledReason: 'x',
+        cancelledAt: now,
+        cancelledByUid: OWNER_UID,
+        cancelledByName: 'Owner',
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'pay_card'), {
+        status: 'cancelled',
+        cancelledReason: 'Spoofed',
+        cancelledAt: now,
+        cancelledByUid: BOSS_UID,
+        cancelledByName: 'Owner',
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'pay_card'), {
+        status: 'cancelled',
+        cancelledReason: 'Noto‘g‘ri kiritildi',
+        cancelledAt: now,
+        cancelledByUid: OWNER_UID,
+        cancelledByName: 'Owner',
+      })
+    );
+  });
+
+  it('supports legacy admin writing normalized super_admin audit logs and keeps audit logs immutable', async () => {
+    const now = '2026-12-25T11:00:00.000Z';
+    const legDb = testEnv.authenticatedContext(LEGACY_ADMIN_UID).firestore();
+    await assertSucceeds(
+      setDoc(doc(legDb, 'businesses', BIZ_ID, 'auditLogs', 'log_1'), {
+        businessId: BIZ_ID,
+        actorUid: LEGACY_ADMIN_UID,
+        actorName: 'Legacy Admin',
+        actorRole: 'super_admin',
+        action: 'ledger_reconciled',
+        createdAt: now,
+      })
+    );
+    await assertFails(updateDoc(doc(legDb, 'businesses', BIZ_ID, 'auditLogs', 'log_1'), { action: 'tampered' }));
+    await assertFails(deleteDoc(doc(legDb, 'businesses', BIZ_ID, 'auditLogs', 'log_1')));
+  });
+
+  it('prevents primary owner demotion or deactivation', async () => {
+    const legDb = testEnv.authenticatedContext(LEGACY_ADMIN_UID).firestore();
+    await assertFails(updateDoc(doc(legDb, 'businesses', BIZ_ID, 'members', OWNER_UID), { role: 'boss' }));
+    await assertFails(updateDoc(doc(legDb, 'businesses', BIZ_ID, 'members', OWNER_UID), { active: false }));
+  });
+});

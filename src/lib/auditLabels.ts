@@ -25,6 +25,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   report_reviewed: "Hisobot ko'rib chiqildi",
   announcement_sent: 'Xabar yuborildi',
   legacy_imported: "Eski yozuvlar ko'chirildi",
+  customer_debt_added: 'Mijoz qarzi yozildi',
+  customer_payment_recorded: "Mijoz qarz to'lovi qabul qilindi",
+  customer_debt_adjusted: 'Mijoz qarzi tuzatildi',
+  customer_debt_cancelled: 'Mijoz qarz yozuvi bekor qilindi',
+  customer_debt_reconciled: 'Mijoz qarzi solishtirildi',
+  ledger_initialized: 'Moliyaviy balans registri ishga tushirildi',
+  ledger_reconciled: 'Moliyaviy balans solishtirildi',
 };
 
 export function getAuditActionLabel(action: string): string {

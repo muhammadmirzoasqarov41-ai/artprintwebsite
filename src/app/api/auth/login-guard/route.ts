@@ -1,115 +1,42 @@
 import { NextResponse } from 'next/server';
+import {
+  createLoginGuardBackend,
+  extractClientIp,
+  type LoginGuardAction,
+} from '@/lib/loginGuard';
 
-interface AttemptRecord {
-  count: number;
-  firstAttemptAt: number;
-  blockedUntil: number;
-}
+// Uses Upstash Redis REST backend when UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN
+// are configured (https://...). Otherwise falls back explicitly to single-instance in-memory store.
+const { backend: loginGuard } = createLoginGuardBackend();
 
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const MAX_ATTEMPTS = 5;
-const BLOCK_MS = 15 * 60 * 1000; // 15 minutes lockout
-
-// Note: On a multi-instance Standard Firebase deployment, replace with Redis/Firestore Admin counter.
-const attempts = new Map<string, AttemptRecord>();
-
-function getClientKey(request: Request, username: string): string {
-  const fwd = request.headers.get('x-forwarded-for') || '';
-  const ip = fwd.split(',')[0]?.trim() || 'local';
-  const user = username.trim().toLowerCase().slice(0, 32) || 'unknown';
-  return `${ip}:${user}`;
-}
-
-function pruneExpired(now: number) {
-  if (attempts.size > 2000) {
-    for (const [k, v] of attempts.entries()) {
-      if (now > v.blockedUntil && now - v.firstAttemptAt > WINDOW_MS) {
-        attempts.delete(k);
-      }
-    }
-  }
-}
+const VALID_ACTIONS = new Set<LoginGuardAction>(['check', 'fail', 'reset']);
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as {
-      action?: 'check' | 'fail' | 'reset';
-      username?: string;
-    };
-    const action = body.action || 'check';
-    const username = typeof body.username === 'string' ? body.username : '';
-    const key = getClientKey(request, username);
-    const now = Date.now();
-    pruneExpired(now);
-
-    if (action === 'reset') {
-      attempts.delete(key);
-      return NextResponse.json({ allowed: true, remaining: MAX_ATTEMPTS });
+    const raw = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') {
+      return NextResponse.json({ allowed: false, message: "Noto'g'ri so'rov formati." }, { status: 400 });
     }
 
-    const current = attempts.get(key);
-
-    if (action === 'check') {
-      if (current && current.blockedUntil > now) {
-        const retryMinutes = Math.max(1, Math.ceil((current.blockedUntil - now) / 60_000));
-        return NextResponse.json(
-          {
-            allowed: false,
-            remaining: 0,
-            retryMinutes,
-            message: `Juda ko'p noto'g'ri urinish. ${retryMinutes} daqiqadan so'ng qayta urinib ko'ring.`,
-          },
-          { status: 429 }
-        );
-      }
-      if (current && now - current.firstAttemptAt > WINDOW_MS) {
-        attempts.delete(key);
-        return NextResponse.json({ allowed: true, remaining: MAX_ATTEMPTS });
-      }
-      return NextResponse.json({
-        allowed: true,
-        remaining: Math.max(0, MAX_ATTEMPTS - (current?.count || 0)),
-      });
+    const actionRaw = raw.action ?? 'check';
+    if (typeof actionRaw !== 'string' || !VALID_ACTIONS.has(actionRaw as LoginGuardAction)) {
+      return NextResponse.json({ allowed: false, message: "Noto'g'ri amal." }, { status: 400 });
     }
 
-    // action === 'fail'
-    if (!current || now - current.firstAttemptAt > WINDOW_MS) {
-      attempts.set(key, { count: 1, firstAttemptAt: now, blockedUntil: 0 });
-      return NextResponse.json({
-        allowed: true,
-        remaining: MAX_ATTEMPTS - 1,
-      });
-    }
+    const action = actionRaw as LoginGuardAction;
+    const ip = extractClientIp(request.headers);
+    const decision = await loginGuard.evaluate(action, raw.username, ip);
 
-    const nextCount = current.count + 1;
-    if (nextCount >= MAX_ATTEMPTS) {
-      const blockedUntil = now + BLOCK_MS;
-      attempts.set(key, {
-        count: nextCount,
-        firstAttemptAt: current.firstAttemptAt,
-        blockedUntil,
-      });
-      return NextResponse.json(
-        {
-          allowed: false,
-          remaining: 0,
-          retryMinutes: Math.ceil(BLOCK_MS / 60_000),
-          message: "Juda ko'p noto'g'ri urinish. Hisob 15 daqiqaga vaqtincha bloklandi.",
-        },
-        { status: 429 }
-      );
-    }
-
-    attempts.set(key, {
-      count: nextCount,
-      firstAttemptAt: current.firstAttemptAt,
-      blockedUntil: 0,
-    });
-    return NextResponse.json({
-      allowed: true,
-      remaining: MAX_ATTEMPTS - nextCount,
-    });
+    return NextResponse.json(
+      {
+        allowed: decision.allowed,
+        remaining: decision.remaining,
+        ...(decision.retryMinutes ? { retryMinutes: decision.retryMinutes } : {}),
+        ...(decision.message ? { message: decision.message } : {}),
+      },
+      { status: decision.status }
+    );
   } catch {
-    return NextResponse.json({ allowed: true, remaining: MAX_ATTEMPTS });
+    return NextResponse.json({ allowed: false, message: "So'rovni tekshirib bo'lmadi." }, { status: 400 });
   }
 }

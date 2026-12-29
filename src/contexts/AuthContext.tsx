@@ -63,7 +63,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const PUBLIC_PATHS = ['/', '/landing', '/login', '/register', '/saas-login'];
+const PUBLIC_PATHS = ['/login'];
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -476,6 +476,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (currentPassword: string, rawNewUsername: string) => {
       if (!auth.currentUser || !auth.currentUser.email || !businessId) {
         throw new Error('Autentifikatsiya seansi topilmadi.');
+      }
+      if (role !== 'super_admin') {
+        throw new Error("Foydalanuvchi nomini faqat Super Admin o'zgartira oladi.");
       }
       const nextUsername = normalizeUsername(rawNewUsername);
       if (!isValidUsername(nextUsername)) {
