@@ -1,11 +1,20 @@
 "use client";
 
 import * as React from 'react';
-import { FileSpreadsheet, Printer, Loader2 } from 'lucide-react';
+import {
+  FileSpreadsheet,
+  FileDown,
+  Printer,
+  Loader2,
+  RefreshCw,
+  AlertTriangle,
+} from 'lucide-react';
 import { AppShell } from '@/components/pos/AppShell';
 import { AccessDenied } from '@/components/pos/AccessDenied';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePosData } from '@/contexts/PosDataContext';
 import { useAlert } from '@/contexts/AlertContext';
 import {
@@ -18,11 +27,20 @@ import {
   formatDateUz,
   getMonthLabelUz,
   shiftDateKey,
-  tashkentEndOfDay,
-  tashkentStartOfDay,
   toTashkentDateKey,
 } from '@/lib/dateUtils';
 import { exportSummaryRowsToExcel } from '@/lib/exportPosUtils';
+import { scanAllTransactions } from '@/lib/ledgerService';
+import {
+  buildFinancialReportData,
+  REPORT_PERIOD_OPTIONS,
+  resolveReportPeriodRange,
+  type ReportPeriodId,
+} from '@/lib/financialReport';
+import {
+  exportFinancialReportToExcel,
+  exportFinancialReportToPdf,
+} from '@/lib/financialReportExport';
 
 type ReportTab = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'pnl' | 'categories' | 'methods' | 'debts';
 
@@ -38,41 +56,168 @@ const REPORT_TABS: ReadonlyArray<{ id: ReportTab; label: string }> = [
 ];
 
 export default function ReportsPage() {
+  const { businessId } = useAuth();
   const {
     transactions,
     customers,
     summary,
     hasMoreTransactions,
-    fetchRangeTransactions,
     canViewFullFinance,
   } = usePosData();
-  const { success, info } = useAlert();
+  const { success, info, error: showError } = useAlert();
 
+  const initialPeriod = React.useMemo(() => resolveReportPeriodRange('this_month'), []);
+  const [periodId, setPeriodId] = React.useState<ReportPeriodId>('this_month');
+  const [dateFrom, setDateFrom] = React.useState(initialPeriod.startKey);
+  const [dateTo, setDateTo] = React.useState(initialPeriod.endKey);
   const [tab, setTab] = React.useState<ReportTab>('pnl');
-  const [dateFrom, setDateFrom] = React.useState(shiftDateKey(toTashkentDateKey(), -30));
-  const [dateTo, setDateTo] = React.useState(toTashkentDateKey());
+
   const [fullRangeTxs, setFullRangeTxs] = React.useState<PosTransaction[] | null>(null);
   const [loadingRange, setLoadingRange] = React.useState(false);
+  const [loadedCount, setLoadedCount] = React.useState(0);
+  const [exportingFormat, setExportingFormat] = React.useState<'xlsx' | 'pdf' | null>(null);
+  const [reportError, setReportError] = React.useState<string | null>(null);
 
+  const resolvedPeriod = React.useMemo(
+    () => resolveReportPeriodRange(periodId, dateFrom, dateTo),
+    [periodId, dateFrom, dateTo]
+  );
+
+  // Reset cached full-range snapshot whenever selected range changes
   React.useEffect(() => {
     setFullRangeTxs(null);
-  }, [dateFrom, dateTo]);
+    setReportError(null);
+  }, [periodId, dateFrom, dateTo]);
+
+  const handlePeriodChange = (nextId: ReportPeriodId) => {
+    setPeriodId(nextId);
+    const nextRange = resolveReportPeriodRange(nextId, dateFrom, dateTo);
+    setDateFrom(nextRange.startKey);
+    setDateTo(nextRange.endKey);
+  };
+
+  const handleDateFromChange = (val: string) => {
+    setPeriodId('custom');
+    setDateFrom(val);
+  };
+
+  const handleDateToChange = (val: string) => {
+    setPeriodId('custom');
+    setDateTo(val);
+  };
+
+  const loadCompletePeriod = React.useCallback(async (): Promise<PosTransaction[]> => {
+    if (!businessId) {
+      throw new Error("Biznes identifikatori topilmadi. Qayta tizimga kiring.");
+    }
+    setLoadingRange(true);
+    setLoadedCount(0);
+    setReportError(null);
+    try {
+      const list = await scanAllTransactions(businessId, {
+        startIso: resolvedPeriod.startIso,
+        endIso: resolvedPeriod.endIso,
+        failIfTruncated: true,
+        onProgress: (count) => setLoadedCount(count),
+      });
+      setFullRangeTxs(list);
+      return list;
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Hisobot ma'lumotlarini yuklashda xatolik yuz berdi.";
+      setReportError(msg);
+      throw new Error(msg);
+    } finally {
+      setLoadingRange(false);
+    }
+  }, [businessId, resolvedPeriod.startIso, resolvedPeriod.endIso]);
+
+  const handleRefreshReport = async () => {
+    try {
+      const list = await loadCompletePeriod();
+      success(
+        `${list.length.toLocaleString('ru-RU')} ta tranzaksiya to'liq davr bo'yicha yangilandi.`,
+        'Tayyor'
+      );
+    } catch (err: unknown) {
+      showError(
+        err instanceof Error ? err.message : "Hisobotni yangilab bo'lmadi.",
+        'Xatolik'
+      );
+    }
+  };
+
+  const handleDownloadFullExcel = async () => {
+    if (exportingFormat || loadingRange) return;
+    setExportingFormat('xlsx');
+    setReportError(null);
+    try {
+      const txs =
+        fullRangeTxs !== null
+          ? fullRangeTxs
+          : hasMoreTransactions || periodId === 'all'
+            ? await loadCompletePeriod()
+            : transactions;
+      const reportData = buildFinancialReportData(txs, resolvedPeriod);
+      const filename = await exportFinancialReportToExcel(reportData);
+      success(`Excel hisobot yuklandi: ${filename}`, 'Tayyor');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Excel hisobotni yaratishda xatolik yuz berdi.";
+      setReportError(msg);
+      showError(msg, 'Xatolik');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleDownloadFullPdf = async () => {
+    if (exportingFormat || loadingRange) return;
+    setExportingFormat('pdf');
+    setReportError(null);
+    try {
+      const txs =
+        fullRangeTxs !== null
+          ? fullRangeTxs
+          : hasMoreTransactions || periodId === 'all'
+            ? await loadCompletePeriod()
+            : transactions;
+      const reportData = buildFinancialReportData(txs, resolvedPeriod);
+      const filename = await exportFinancialReportToPdf(reportData);
+      success(`PDF hisobot yuklandi: ${filename}`, 'Tayyor');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "PDF hisobotni yaratishda xatolik yuz berdi.";
+      setReportError(msg);
+      showError(msg, 'Xatolik');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   const sourceTransactions = fullRangeTxs ?? transactions;
 
+  const financialReport = React.useMemo(
+    () => buildFinancialReportData(sourceTransactions, resolvedPeriod),
+    [sourceTransactions, resolvedPeriod]
+  );
+
   const activeTxs = React.useMemo(() => {
-    const rawFrom = dateFrom && dateTo && dateFrom > dateTo ? dateTo : dateFrom;
-    const rawTo = dateFrom && dateTo && dateFrom > dateTo ? dateFrom : dateTo;
-    const sMs = rawFrom ? tashkentStartOfDay(rawFrom).getTime() : null;
-    const eMs = rawTo ? tashkentEndOfDay(rawTo).getTime() : null;
     return sourceTransactions.filter((tx) => {
       if (tx.status === 'cancelled' || tx.type === 'transfer') return false;
       const ms = new Date(tx.date).getTime();
-      if (sMs !== null && ms < sMs) return false;
-      if (eMs !== null && ms > eMs) return false;
+      if (Number.isNaN(ms)) return false;
+      if (resolvedPeriod.startMs !== null && ms < resolvedPeriod.startMs) return false;
+      if (resolvedPeriod.endMs !== null && ms > resolvedPeriod.endMs) return false;
       return true;
     });
-  }, [sourceTransactions, dateFrom, dateTo]);
+  }, [sourceTransactions, resolvedPeriod.startMs, resolvedPeriod.endMs]);
 
   const debtRows = React.useMemo(() => {
     return customers
@@ -93,30 +238,14 @@ export default function ReportsPage() {
     [debtRows]
   );
 
-  const handleLoadFullRange = async () => {
-    const rawFrom = dateFrom && dateTo && dateFrom > dateTo ? dateTo : dateFrom;
-    const rawTo = dateFrom && dateTo && dateFrom > dateTo ? dateFrom : dateTo;
-    const startIso = rawFrom ? tashkentStartOfDay(rawFrom).toISOString() : undefined;
-    const endIso = rawTo ? tashkentEndOfDay(rawTo).toISOString() : undefined;
-    setLoadingRange(true);
-    try {
-      const list = await fetchRangeTransactions(startIso, endIso);
-      setFullRangeTxs(list);
-      success(`${list.length.toLocaleString('ru-RU')} ta tranzaksiya to'liq davr bo'yicha yuklandi.`, 'Tayyor');
-    } finally {
-      setLoadingRange(false);
-    }
-  };
-
-  const totals = React.useMemo(() => {
-    let income = 0;
-    let expense = 0;
-    for (const tx of activeTxs) {
-      if (tx.type === 'income') income += toIntUzs(tx.amount);
-      else if (tx.type === 'expense') expense += toIntUzs(tx.amount);
-    }
-    return { income, expense, profit: income - expense };
-  }, [activeTxs]);
+  const totals = React.useMemo(
+    () => ({
+      income: financialReport.summary.totalIncome,
+      expense: financialReport.summary.totalExpense,
+      profit: financialReport.summary.netResult,
+    }),
+    [financialReport.summary]
+  );
 
   const periodRows = React.useMemo(() => {
     const bucket = new Map<string, { label: string; income: number; expense: number }>();
@@ -217,7 +346,7 @@ export default function ReportsPage() {
       .filter((row) => row.method === 'cash' || row.method === 'card' || row.count > 0);
   }, [activeTxs]);
 
-  const handleExport = async () => {
+  const handleExportCurrentTab = async () => {
     let rows: Array<Record<string, string | number>> = [];
     if (tab === 'daily' || tab === 'weekly' || tab === 'monthly' || tab === 'yearly') {
       rows = periodRows.map((r) => ({
@@ -250,21 +379,15 @@ export default function ReportsPage() {
         "Qarz qoldig'i (UZS)": r.debtBalance,
       }));
     } else {
-      rows = [
-        { "Ko'rsatkich": 'Jami kirim', 'Summa (UZS)': totals.income },
-        { "Ko'rsatkich": 'Jami chiqim', 'Summa (UZS)': totals.expense },
-        { "Ko'rsatkich": 'Sof foyda', 'Summa (UZS)': totals.profit },
-        { "Ko'rsatkich": 'Joriy naqd kassa balansi', 'Summa (UZS)': summary.cashBalance },
-        { "Ko'rsatkich": 'Joriy bank/karta balansi', 'Summa (UZS)': summary.bankBalance },
-        { "Ko'rsatkich": 'Jami mijoz qarzlari', 'Summa (UZS)': totalDebtBalance },
-      ];
+      await handleDownloadFullExcel();
+      return;
     }
     if (rows.length === 0) {
       info("Eksport uchun ma'lumot yo'q.", "Ma'lumot yo'q");
       return;
     }
     await exportSummaryRowsToExcel(rows, 'Hisobot', `artprint-hisobot-${tab}`);
-    success("Hisobot Excel faylga yuklandi.", 'Tayyor');
+    success("Jadval Excel faylga yuklandi.", 'Tayyor');
   };
 
   const handlePrint = () => {
@@ -274,6 +397,9 @@ export default function ReportsPage() {
       document.body.classList.remove('print-report-mode');
     }, 500);
   };
+
+  const busy = loadingRange || exportingFormat !== null;
+  const rs = financialReport.summary;
 
   if (!canViewFullFinance) {
     return (
@@ -287,10 +413,34 @@ export default function ReportsPage() {
     <AppShell
       title="Hisobotlar"
       headerActions={
-        <div className="no-print flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleExport} className="h-9 gap-1.5 text-xs">
-            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-            Excel eksport
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void handleDownloadFullExcel()}
+            className="h-9 gap-1.5 text-xs"
+          >
+            {exportingFormat === 'xlsx' ? (
+              <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+            ) : (
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+            )}
+            Excel yuklab olish
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void handleDownloadFullPdf()}
+            className="h-9 gap-1.5 text-xs"
+          >
+            {exportingFormat === 'pdf' ? (
+              <Loader2 className="h-4 w-4 animate-spin text-red-600" />
+            ) : (
+              <FileDown className="h-4 w-4 text-red-600" />
+            )}
+            PDF yuklab olish
           </Button>
           <Button variant="outline" size="sm" onClick={handlePrint} className="h-9 gap-1.5 text-xs">
             <Printer className="h-4 w-4" />
@@ -300,8 +450,188 @@ export default function ReportsPage() {
       }
     >
       <div className="space-y-4">
-        {/* Controls */}
-        <div className="no-print bg-card border border-border rounded-xl shadow-sm p-4 space-y-3">
+        {/* Financial Report Export & Period Controls */}
+        <div className="no-print bg-card border border-border rounded-xl shadow-sm p-4 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-foreground">
+                Kirim va chiqim hisoboti (Excel &amp; PDF)
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Davr: <strong className="text-foreground">{financialReport.periodLabel}</strong> · Vaqt zonasi: Asia/Tashkent. Faylda faqat kirim, chiqim, transfer va bekor qilingan operatsiyalar bo&apos;ladi.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void handleRefreshReport()}
+              className="h-9 text-xs gap-1.5"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingRange ? 'animate-spin' : ''}`} />
+              Hisobotni yangilash
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <div className="space-y-1.5">
+              <Label htmlFor="report-period" className="text-xs text-muted-foreground">
+                Davrni tanlash
+              </Label>
+              <select
+                id="report-period"
+                value={periodId}
+                onChange={(e) => handlePeriodChange(e.target.value as ReportPeriodId)}
+                disabled={busy}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+              >
+                {REPORT_PERIOD_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="report-date-from" className="text-xs text-muted-foreground">
+                Boshlanish sanasi
+              </Label>
+              <Input
+                id="report-date-from"
+                type="date"
+                value={dateFrom}
+                onChange={(e) => handleDateFromChange(e.target.value)}
+                disabled={busy}
+                className="h-9 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="report-date-to" className="text-xs text-muted-foreground">
+                Tugash sanasi
+              </Label>
+              <Input
+                id="report-date-to"
+                type="date"
+                value={dateTo}
+                onChange={(e) => handleDateToChange(e.target.value)}
+                disabled={busy}
+                className="h-9 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleDownloadFullExcel()}
+                className="h-9 flex-1 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                {exportingFormat === 'xlsx' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                )}
+                Excel (.xlsx)
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleDownloadFullPdf()}
+                className="h-9 flex-1 text-xs gap-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 text-white"
+              >
+                {exportingFormat === 'pdf' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" />
+                )}
+                PDF (.pdf)
+              </Button>
+            </div>
+          </div>
+
+          {loadingRange && (
+            <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+              <span>
+                To&apos;liq davr tranzaksiyalari yuklanmoqda...{' '}
+                {loadedCount > 0 ? `(${loadedCount.toLocaleString('ru-RU')} ta)` : ''}
+              </span>
+            </div>
+          )}
+
+          {reportError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{reportError}</span>
+            </div>
+          )}
+
+          {!loadingRange && !reportError && (hasMoreTransactions || periodId === 'all') && !fullRangeTxs && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+              Eslatma: ekranda hozircha oxirgi yuklangan {transactions.length.toLocaleString('ru-RU')} ta yozuv ko&apos;rsatilmoqda. Excel/PDF yuklab olish yoki &quot;Hisobotni yangilash&quot; tugmasi bosilganda barcha tranzaksiyalar to&apos;liq yuklanadi.
+            </p>
+          )}
+          {fullRangeTxs && !loadingRange && (
+            <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+              To&apos;liq davr yuklangan: {fullRangeTxs.length.toLocaleString('ru-RU')} ta tranzaksiya (pagination yo&apos;qotishsiz).
+            </p>
+          )}
+        </div>
+
+        {/* Summary KPI Strip */}
+        <div className="print-report-area grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">Jami kirim</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-emerald-600 mt-1">
+              {formatUzs(rs.totalIncome)}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-1 font-mono">
+              Naqd: {formatUzs(rs.cashIncome)} · Karta: {formatUzs(rs.cardIncome)}
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">Jami chiqim</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-red-600 mt-1">
+              {formatUzs(rs.totalExpense)}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-1 font-mono">
+              Naqd: {formatUzs(rs.cashExpense)} · Karta: {formatUzs(rs.cardExpense)}
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">Sof moliyaviy natija</div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+                rs.netResult < 0 ? 'text-red-600' : 'text-foreground'
+              }`}
+            >
+              {formatUzs(rs.netResult)}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-1">
+              Kirim − chiqim (transferlarsiz)
+            </div>
+          </div>
+          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
+            <div className="text-xs font-medium text-muted-foreground">Transfer va holat</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-blue-600 mt-1">
+              {formatUzs(rs.totalTransfers)}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-1">
+              Faol: {rs.activeCount} ta · Bekor: {rs.cancelledCount} ta
+            </div>
+          </div>
+        </div>
+
+        {/* Existing Detailed Tabs */}
+        <div className="no-print bg-card border border-border rounded-xl shadow-sm p-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-muted rounded-lg w-fit max-w-full overflow-x-auto">
             {REPORT_TABS.map((t) => (
               <button
@@ -318,72 +648,18 @@ export default function ReportsPage() {
               </button>
             ))}
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-muted-foreground">Sana oralig&apos;i:</span>
-              <Input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="h-9 w-36 text-xs"
-              />
-              <span className="text-xs text-muted-foreground">—</span>
-              <Input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="h-9 w-36 text-xs"
-              />
-            </div>
-
-            {hasMoreTransactions && tab !== 'debts' && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loadingRange}
-                onClick={() => void handleLoadFullRange()}
-                className="h-9 text-xs gap-1.5"
-              >
-                {loadingRange && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {fullRangeTxs
-                  ? `To'liq yuklangan (${fullRangeTxs.length.toLocaleString('ru-RU')} ta)`
-                  : "To'liq davrni yuklash"}
-              </Button>
-            )}
-          </div>
-          {hasMoreTransactions && !fullRangeTxs && tab !== 'debts' && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">
-              Eslatma: hozircha oxirgi yuklangan {transactions.length} ta yozuv ko&apos;rsatilmoqda. Yillik yoki uzoq davr uchun &quot;To&apos;liq davrni yuklash&quot; tugmasini bosing.
-            </p>
-          )}
-        </div>
-
-        {/* Summary KPI Strip */}
-        <div className="print-report-area grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
-            <div className="text-xs font-medium text-muted-foreground">Jami kirim</div>
-            <div className="text-xl font-bold font-mono tabular-nums text-emerald-600 mt-1">
-              {formatUzs(totals.income)}
-            </div>
-          </div>
-          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
-            <div className="text-xs font-medium text-muted-foreground">Jami chiqim</div>
-            <div className="text-xl font-bold font-mono tabular-nums text-red-600 mt-1">
-              {formatUzs(totals.expense)}
-            </div>
-          </div>
-          <div className="bg-card border border-border rounded-xl p-4 shadow-sm">
-            <div className="text-xs font-medium text-muted-foreground">Sof foyda</div>
-            <div
-              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
-                totals.profit < 0 ? 'text-red-600' : 'text-foreground'
-              }`}
+          {tab !== 'pnl' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleExportCurrentTab()}
+              className="h-8 text-xs gap-1.5"
             >
-              {formatUzs(totals.profit)}
-            </div>
-          </div>
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              Joriy jadval (.xlsx)
+            </Button>
+          )}
         </div>
 
         {/* Report Body */}
@@ -565,6 +841,7 @@ export default function ReportsPage() {
               </table>
             </div>
           )}
+
           {tab === 'debts' && (
             <div className="overflow-x-auto">
               <div className="px-4 py-3 border-b border-border bg-muted/20 flex items-center justify-between text-xs">
