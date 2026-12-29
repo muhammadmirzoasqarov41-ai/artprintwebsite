@@ -14,13 +14,14 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, runTransaction, Timestamp } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
 const PROJECT_ID = 'artprint-crm-rules-test';
 const BIZ_ID = 'owner_uid';
 const OWNER_UID = 'owner_uid';
 const BOSS_UID = 'boss_uid';
+const LEGACY_BOSS_UID = 'legacy_boss_uid';
 const LEGACY_ADMIN_UID = 'legacy_admin_uid';
 const EMP_UID = 'emp_uid';
 const EMP2_UID = 'emp2_uid';
@@ -81,6 +82,25 @@ beforeEach(async () => {
       active: true,
     });
 
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'meta', 'ledger'), {
+      schemaVersion: 1,
+      businessId: BIZ_ID,
+      totalIncome: 100_000,
+      totalExpense: 0,
+      cashIncome: 100_000,
+      cashExpense: 0,
+      cashTransferIn: 0,
+      cashTransferOut: 0,
+      bankIncome: 0,
+      bankExpense: 0,
+      bankTransferIn: 0,
+      bankTransferOut: 0,
+      confirmedCount: 1,
+      cancelledCount: 0,
+      totalCount: 1,
+      updatedAt: now,
+    });
+
     await setDoc(doc(db, 'businesses', BIZ_ID, 'members', BOSS_UID), {
       uid: BOSS_UID,
       username: 'boss',
@@ -88,6 +108,15 @@ beforeEach(async () => {
       role: 'boss',
       canAddTransactions: true,
       maxExpenseAmount: 500_000,
+      active: true,
+    });
+
+    await setDoc(doc(db, 'businesses', BIZ_ID, 'members', LEGACY_BOSS_UID), {
+      uid: LEGACY_BOSS_UID,
+      username: 'legacyboss',
+      displayName: 'Legacy Boss',
+      role: 'cashier',
+      canAddTransactions: true,
       active: true,
     });
 
@@ -479,5 +508,395 @@ describe('ARTPRINT Firestore Security Rules', () => {
     const legDb = testEnv.authenticatedContext(LEGACY_ADMIN_UID).firestore();
     await assertFails(updateDoc(doc(legDb, 'businesses', BIZ_ID, 'members', OWNER_UID), { role: 'boss' }));
     await assertFails(updateDoc(doc(legDb, 'businesses', BIZ_ID, 'members', OWNER_UID), { active: false }));
+  });
+
+  it('allows atomic 5-collection transaction creation for super_admin, boss (including legacy missing maxExpenseAmount), and authorized employee; blocks unauthorized users and invalid payloads', async () => {
+    const nowIso = '2026-12-29T11:30:00.123Z';
+    const dayKey = '2026-12-29';
+
+    async function runAtomicCreate(
+      db: ReturnType<ReturnType<RulesTestEnvironment['authenticatedContext']>['firestore']>,
+      opts: {
+        uid: string;
+        name: string;
+        role: string;
+        type: 'income' | 'expense';
+        amount: number;
+        paymentMethod?: string;
+        idemKey: string;
+        createdByUidOverride?: string;
+        extraFields?: Record<string, unknown>;
+      }
+    ) {
+      const idemRef = doc(db, 'businesses', BIZ_ID, 'idempotencyKeys', opts.idemKey);
+      const ledgerRef = doc(db, 'businesses', BIZ_ID, 'meta', 'ledger');
+      const txRef = doc(collection(db, 'businesses', BIZ_ID, 'transactions'));
+      const auditRef = doc(collection(db, 'businesses', BIZ_ID, 'auditLogs'));
+      const dailyRef = doc(db, 'businesses', BIZ_ID, 'dailySummaries', dayKey);
+
+      const txPayload: Record<string, unknown> = {
+        txNumber: 'AP-261229-A1B2C3',
+        businessId: BIZ_ID,
+        type: opts.type,
+        status: 'confirmed',
+        amount: opts.amount,
+        date: nowIso,
+        category: opts.type === 'income' ? 'Kirim' : 'Chiqim',
+        description: 'Emulator atomic test',
+        createdByUid: opts.createdByUidOverride ?? opts.uid,
+        createdByName: opts.name,
+        createdAt: nowIso,
+        ...opts.extraFields,
+      };
+      if (opts.paymentMethod !== undefined) {
+        txPayload.paymentMethod = opts.paymentMethod;
+      }
+
+      await runTransaction(db, async (txn) => {
+        await txn.get(idemRef);
+        const ledgerSnap = await txn.get(ledgerRef);
+        const dailySnap = ledgerSnap.exists() ? await txn.get(dailyRef) : null;
+
+        txn.set(txRef, txPayload);
+        txn.set(idemRef, {
+          key: opts.idemKey,
+          businessId: BIZ_ID,
+          transactionId: txRef.id,
+          actorUid: opts.uid,
+          operationType: 'transaction_create',
+          createdAt: nowIso,
+        });
+
+        if (ledgerSnap.exists()) {
+          const ld = ledgerSnap.data();
+          const lastReconciled = ld.lastReconciledAt
+            ? ld.lastReconciledAt instanceof Timestamp
+              ? ld.lastReconciledAt.toDate().toISOString()
+              : String(ld.lastReconciledAt)
+            : undefined;
+          txn.set(ledgerRef, {
+            schemaVersion: 1,
+            businessId: BIZ_ID,
+            totalIncome: (ld.totalIncome || 0) + (opts.type === 'income' ? opts.amount : 0),
+            totalExpense: (ld.totalExpense || 0) + (opts.type === 'expense' ? opts.amount : 0),
+            cashIncome: (ld.cashIncome || 0) + (opts.type === 'income' && opts.paymentMethod === 'cash' ? opts.amount : 0),
+            cashExpense: (ld.cashExpense || 0) + (opts.type === 'expense' && opts.paymentMethod === 'cash' ? opts.amount : 0),
+            cashTransferIn: ld.cashTransferIn || 0,
+            cashTransferOut: ld.cashTransferOut || 0,
+            bankIncome: (ld.bankIncome || 0) + (opts.type === 'income' && opts.paymentMethod === 'card' ? opts.amount : 0),
+            bankExpense: (ld.bankExpense || 0) + (opts.type === 'expense' && opts.paymentMethod === 'card' ? opts.amount : 0),
+            bankTransferIn: ld.bankTransferIn || 0,
+            bankTransferOut: ld.bankTransferOut || 0,
+            unclassifiedIncome: ld.unclassifiedIncome || 0,
+            unclassifiedExpense: ld.unclassifiedExpense || 0,
+            missingPaymentMethodCount: ld.missingPaymentMethodCount || 0,
+            confirmedCount: (ld.confirmedCount || 0) + 1,
+            cancelledCount: ld.cancelledCount || 0,
+            totalCount: (ld.totalCount || 0) + 1,
+            updatedAt: nowIso,
+            lastTxId: txRef.id,
+            ...(lastReconciled ? { lastReconciledAt: lastReconciled } : {}),
+          });
+
+          const dd = dailySnap?.exists() ? dailySnap.data() : {};
+          txn.set(dailyRef, {
+            businessId: BIZ_ID,
+            dateKey: dayKey,
+            totalIncome: (dd.totalIncome || 0) + (opts.type === 'income' ? opts.amount : 0),
+            totalExpense: (dd.totalExpense || 0) + (opts.type === 'expense' ? opts.amount : 0),
+            cashIncome: (dd.cashIncome || 0) + (opts.type === 'income' && opts.paymentMethod === 'cash' ? opts.amount : 0),
+            cashExpense: (dd.cashExpense || 0) + (opts.type === 'expense' && opts.paymentMethod === 'cash' ? opts.amount : 0),
+            bankIncome: (dd.bankIncome || 0) + (opts.type === 'income' && opts.paymentMethod === 'card' ? opts.amount : 0),
+            bankExpense: (dd.bankExpense || 0) + (opts.type === 'expense' && opts.paymentMethod === 'card' ? opts.amount : 0),
+            cashTransferIn: dd.cashTransferIn || 0,
+            cashTransferOut: dd.cashTransferOut || 0,
+            bankTransferIn: dd.bankTransferIn || 0,
+            bankTransferOut: dd.bankTransferOut || 0,
+            unclassifiedIncome: dd.unclassifiedIncome || 0,
+            unclassifiedExpense: dd.unclassifiedExpense || 0,
+            missingPaymentMethodCount: dd.missingPaymentMethodCount || 0,
+            confirmedCount: (dd.confirmedCount || 0) + 1,
+            cancelledCount: dd.cancelledCount || 0,
+            updatedAt: nowIso,
+          });
+        }
+
+        txn.set(auditRef, {
+          businessId: BIZ_ID,
+          actorUid: opts.uid,
+          actorName: opts.name,
+          actorRole: opts.role,
+          action: 'transaction_created',
+          targetType: 'transaction',
+          targetId: txRef.id,
+          metadata: {
+            txNumber: 'AP-261229-A1B2C3',
+            type: opts.type,
+            amount: opts.amount,
+            paymentMethod: opts.paymentMethod ?? null,
+            idempotencyKey: opts.idemKey,
+          },
+          createdAt: nowIso,
+        });
+      });
+    }
+
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const legBossDb = testEnv.authenticatedContext(LEGACY_BOSS_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    const emp2Db = testEnv.authenticatedContext(EMP2_UID).firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // 1. super_admin creates income atomically
+    await assertSucceeds(
+      runAtomicCreate(ownerDb, {
+        uid: OWNER_UID,
+        name: 'Owner',
+        role: 'super_admin',
+        type: 'income',
+        amount: 250_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_owner_inc_001',
+      })
+    );
+
+    // 2. boss creates income & expense atomically (and legacy cashier missing maxExpenseAmount works too)
+    await assertSucceeds(
+      runAtomicCreate(bossDb, {
+        uid: BOSS_UID,
+        name: 'Boss',
+        role: 'boss',
+        type: 'income',
+        amount: 150_000,
+        paymentMethod: 'card',
+        idemKey: 'tx_boss_inc_001',
+      })
+    );
+    await assertSucceeds(
+      runAtomicCreate(bossDb, {
+        uid: BOSS_UID,
+        name: 'Boss',
+        role: 'boss',
+        type: 'expense',
+        amount: 120_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_boss_exp_001',
+      })
+    );
+    await assertSucceeds(
+      runAtomicCreate(legBossDb, {
+        uid: LEGACY_BOSS_UID,
+        name: 'Legacy Boss',
+        role: 'boss',
+        type: 'expense',
+        amount: 80_000,
+        paymentMethod: 'card',
+        idemKey: 'tx_legboss_exp_001',
+      })
+    );
+
+    // 3. employee (canAddTransactions=true) creates income & expense atomically
+    await assertSucceeds(
+      runAtomicCreate(empDb, {
+        uid: EMP_UID,
+        name: 'Employee 1',
+        role: 'employee',
+        type: 'income',
+        amount: 90_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_emp_inc_001',
+      })
+    );
+    await assertSucceeds(
+      runAtomicCreate(empDb, {
+        uid: EMP_UID,
+        name: 'Employee 1',
+        role: 'employee',
+        type: 'expense',
+        amount: 40_000,
+        paymentMethod: 'card',
+        idemKey: 'tx_emp_exp_001',
+      })
+    );
+
+    // 3b. Legacy meta/ledger with Timestamp lastReconciledAt works once normalized to ISO string
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'businesses', BIZ_ID, 'meta', 'ledger'), {
+        lastReconciledAt: Timestamp.fromDate(new Date('2026-12-20T00:00:00Z')),
+      });
+    });
+    await assertSucceeds(
+      runAtomicCreate(empDb, {
+        uid: EMP_UID,
+        name: 'Employee 1',
+        role: 'employee',
+        type: 'income',
+        amount: 30_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_emp_inc_ts_001',
+      })
+    );
+
+    // 4. employee (canAddTransactions=false) is denied on atomic create AND direct idempotencyKeys create
+    await assertFails(
+      runAtomicCreate(emp2Db, {
+        uid: EMP2_UID,
+        name: 'Employee 2',
+        role: 'employee',
+        type: 'income',
+        amount: 50_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_emp2_inc_001',
+      })
+    );
+    await assertFails(
+      setDoc(doc(emp2Db, 'businesses', BIZ_ID, 'idempotencyKeys', 'tx_emp2_direct_001'), {
+        key: 'tx_emp2_direct_001',
+        businessId: BIZ_ID,
+        transactionId: 'fake_tx',
+        actorUid: EMP2_UID,
+        operationType: 'transaction_create',
+        createdAt: nowIso,
+      })
+    );
+
+    // 5. unauthenticated user denied
+    await assertFails(
+      runAtomicCreate(anonDb, {
+        uid: 'anon',
+        name: 'Anon',
+        role: 'employee',
+        type: 'income',
+        amount: 50_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_anon_001',
+      })
+    );
+
+    // 6. missing or invalid paymentMethod denied
+    await assertFails(
+      runAtomicCreate(ownerDb, {
+        uid: OWNER_UID,
+        name: 'Owner',
+        role: 'super_admin',
+        type: 'income',
+        amount: 50_000,
+        idemKey: 'tx_no_pm_001',
+      })
+    );
+    await assertFails(
+      runAtomicCreate(ownerDb, {
+        uid: OWNER_UID,
+        name: 'Owner',
+        role: 'super_admin',
+        type: 'expense',
+        amount: 50_000,
+        paymentMethod: 'bank',
+        idemKey: 'tx_bad_pm_001',
+      })
+    );
+
+    // 7. unauthorized extra field or spoofed createdByUid denied
+    await assertFails(
+      runAtomicCreate(empDb, {
+        uid: EMP_UID,
+        name: 'Employee 1',
+        role: 'employee',
+        type: 'income',
+        amount: 50_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_shadow_001',
+        extraFields: { isAdmin: true },
+      })
+    );
+    await assertFails(
+      runAtomicCreate(empDb, {
+        uid: EMP_UID,
+        name: 'Employee 1',
+        role: 'employee',
+        type: 'income',
+        amount: 50_000,
+        paymentMethod: 'cash',
+        idemKey: 'tx_spoof_001',
+        createdByUidOverride: OWNER_UID,
+      })
+    );
+  });
+
+  it('allows owner without member record to edit/cancel confirmed tx safely and keeps legacy boss expense edit safe', async () => {
+    const nowIso = '2026-12-29T12:00:00.000Z';
+    const ownerOnlyBiz = 'owner_only_uid';
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'businesses', ownerOnlyBiz), {
+        name: 'ARTPRINT',
+        ownerId: ownerOnlyBiz,
+        openingCashBalance: 0,
+        openingBankBalance: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await setDoc(doc(db, 'businesses', ownerOnlyBiz, 'transactions', 'tx_own'), {
+        txNumber: 'AP-261229-OWN001',
+        businessId: ownerOnlyBiz,
+        type: 'income',
+        status: 'confirmed',
+        amount: 100_000,
+        date: nowIso,
+        category: 'Kirim',
+        paymentMethod: 'cash',
+        createdByUid: ownerOnlyBiz,
+        createdByName: 'Owner',
+        createdAt: nowIso,
+      });
+    });
+
+    const ownerOnlyDb = testEnv.authenticatedContext(ownerOnlyBiz).firestore();
+    await assertSucceeds(
+      updateDoc(doc(ownerOnlyDb, 'businesses', ownerOnlyBiz, 'transactions', 'tx_own'), {
+        amount: 150_000,
+        paymentMethod: 'card',
+        updatedAt: nowIso,
+        updatedByUid: ownerOnlyBiz,
+        updatedByName: 'Owner',
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerOnlyDb, 'businesses', ownerOnlyBiz, 'transactions', 'tx_own'), {
+        status: 'cancelled',
+        cancelledReason: 'Sinov bekor qilish',
+        cancelledAt: nowIso,
+        cancelledByUid: ownerOnlyBiz,
+        cancelledByName: 'Owner',
+      })
+    );
+
+    // Legacy cashier (missing maxExpenseAmount) editing own confirmed expense
+    const legBossDb = testEnv.authenticatedContext(LEGACY_BOSS_UID).firestore();
+    await assertSucceeds(
+      setDoc(doc(legBossDb, 'businesses', BIZ_ID, 'transactions', 'tx_leg_exp'), {
+        txNumber: 'AP-261229-LEG001',
+        businessId: BIZ_ID,
+        type: 'expense',
+        status: 'confirmed',
+        amount: 100_000,
+        date: nowIso,
+        category: 'Chiqim',
+        paymentMethod: 'cash',
+        createdByUid: LEGACY_BOSS_UID,
+        createdByName: 'Legacy Boss',
+        createdAt: nowIso,
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(legBossDb, 'businesses', BIZ_ID, 'transactions', 'tx_leg_exp'), {
+        amount: 120_000,
+        paymentMethod: 'card',
+        updatedAt: nowIso,
+        updatedByUid: LEGACY_BOSS_UID,
+        updatedByName: 'Legacy Boss',
+      })
+    );
   });
 });

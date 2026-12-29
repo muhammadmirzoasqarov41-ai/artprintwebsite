@@ -92,9 +92,11 @@ service cloud.firestore {
     }
 
     function hasActiveMemberRecord(businessId) {
+      let memPath = memberPath(businessId, request.auth.uid);
       return isSignedIn()
-        && exists(memberPath(businessId, request.auth.uid))
-        && get(memberPath(businessId, request.auth.uid)).data.active == true;
+        && exists(memPath)
+        && 'active' in get(memPath).data
+        && get(memPath).data.active == true;
     }
 
     function memberRole(businessId) {
@@ -120,14 +122,19 @@ service cloud.firestore {
     }
 
     function isAuthorizedEmployee(businessId) {
+      let memData = get(memberPath(businessId, request.auth.uid)).data;
       return hasActiveMemberRecord(businessId)
-        && memberRole(businessId) == 'employee'
-        && get(memberPath(businessId, request.auth.uid)).data.canAddTransactions == true;
+        && memData.role == 'employee'
+        && 'canAddTransactions' in memData
+        && memData.canAddTransactions == true;
     }
 
     function withinExpenseLimit(businessId, amount) {
-      let maxLimit = get(memberPath(businessId, request.auth.uid)).data.maxExpenseAmount;
-      return maxLimit == 0 || amount <= maxLimit;
+      let memData = get(memberPath(businessId, request.auth.uid)).data;
+      return !('maxExpenseAmount' in memData)
+        || memData.maxExpenseAmount == null
+        || memData.maxExpenseAmount == 0
+        || (memData.maxExpenseAmount is number && amount <= memData.maxExpenseAmount);
     }
 
     function canTargetMemberBeManagedByBoss(businessId, memberId) {
@@ -571,7 +578,7 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(businessId)
           && isValidId(key)
-          && isActiveMember(businessId)
+          && (isBossOrSuperAdmin(businessId) || isAuthorizedEmployee(businessId))
           && isValidIdempotencyKey(incoming(), businessId, key);
         allow update, delete: if false;
       }
@@ -716,10 +723,17 @@ service cloud.firestore {
         let data = incoming();
         let prev = existing();
         let changed = data.diff(prev).affectedKeys();
-        let mem = get(memberPath(businessId, request.auth.uid)).data;
+        let memPath = memberPath(businessId, request.auth.uid);
+        let memExists = exists(memPath);
+        let mem = memExists ? get(memPath).data : {};
         let isOwnerUser = isBusinessOwner(businessId);
-        let role = exists(memberPath(businessId, request.auth.uid)) && mem.active == true ? mem.role : '';
+        let role = memExists && 'active' in mem && mem.active == true && 'role' in mem ? mem.role : '';
+        let canEmpTx = role == 'employee' && 'canAddTransactions' in mem && mem.canAddTransactions == true;
         let isAdmin = isOwnerUser || role in ['super_admin', 'admin'];
+        let bossExpenseOk = !('maxExpenseAmount' in mem)
+          || mem.maxExpenseAmount == null
+          || mem.maxExpenseAmount == 0
+          || (mem.maxExpenseAmount is number && data.amount <= mem.maxExpenseAmount);
 
         return isSignedIn()
           && prev.status == 'confirmed'
@@ -746,7 +760,7 @@ service cloud.firestore {
               && (
                 isAdmin
                 || role in ['boss', 'cashier']
-                || (role == 'employee' && mem.canAddTransactions == true && prev.type in ['income', 'expense'])
+                || (canEmpTx && prev.type in ['income', 'expense'])
               ))
             // Super Admin full edit of confirmed transaction (enforces active cash/card paymentMethod)
             || (isAdmin
@@ -772,9 +786,8 @@ service cloud.firestore {
                 'updatedAt', 'updatedByUid', 'updatedByName'
               ])
               && (
-                (role in ['boss', 'cashier']
-                  && (data.type != 'expense' || mem.maxExpenseAmount == 0 || data.amount <= mem.maxExpenseAmount))
-                || (role == 'employee' && mem.canAddTransactions == true && prev.type in ['income', 'expense'])
+                (role in ['boss', 'cashier'] && (data.type != 'expense' || bossExpenseOk))
+                || (canEmpTx && prev.type in ['income', 'expense'])
               ))
           );
       }

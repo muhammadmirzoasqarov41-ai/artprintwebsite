@@ -253,7 +253,7 @@ export async function atomicCreateTransaction(
     paymentMethod: values.paymentMethod,
     description: (values.description || '').trim().slice(0, 600),
     createdByUid: actorUid,
-    createdByName: actorName.slice(0, 120),
+    createdByName: actorName.trim().slice(0, 120) || 'Foydalanuvchi',
     createdAt: nowIso,
   };
   if (values.type === 'transfer' && values.toPaymentMethod) {
@@ -310,7 +310,9 @@ export async function atomicCreateTransaction(
         businessId,
         updatedAt: nowIso,
         lastTxId: txRef.id,
-        ...(ledgerSnap.data().lastReconciledAt ? { lastReconciledAt: ledgerSnap.data().lastReconciledAt } : {}),
+        ...(ledgerSnap.data().lastReconciledAt
+          ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
+          : {}),
       });
 
       const dailyDelta = ledgerDeltaToDailyDelta(delta);
@@ -469,7 +471,9 @@ export async function atomicUpdateTransaction(
         businessId,
         updatedAt: nowIso,
         lastTxId: txId,
-        ...(ledgerSnap.data().lastReconciledAt ? { lastReconciledAt: ledgerSnap.data().lastReconciledAt } : {}),
+        ...(ledgerSnap.data().lastReconciledAt
+          ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
+          : {}),
       });
 
       if (prevDayKey === nextDayKey) {
@@ -617,7 +621,9 @@ export async function atomicCancelTransaction(
         businessId,
         updatedAt: nowIso,
         lastTxId: txId,
-        ...(ledgerSnap.data().lastReconciledAt ? { lastReconciledAt: ledgerSnap.data().lastReconciledAt } : {}),
+        ...(ledgerSnap.data().lastReconciledAt
+          ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
+          : {}),
       });
 
       const nextDaily = applyDailySummaryDelta(
@@ -1058,7 +1064,9 @@ export async function atomicAddCustomerDebtEntry(params: {
           businessId,
           updatedAt: nowIso,
           lastTxId: linkedTxRef.id,
-          ...(ledgerSnap.data().lastReconciledAt ? { lastReconciledAt: ledgerSnap.data().lastReconciledAt } : {}),
+          ...(ledgerSnap.data().lastReconciledAt
+            ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
+            : {}),
         });
         txn.set(
           dailyRef,
@@ -1216,7 +1224,9 @@ export async function atomicCancelCustomerDebtEntry(params: {
           businessId,
           updatedAt: nowIso,
           lastTxId: linkedTx.id,
-          ...(ledgerSnap.data().lastReconciledAt ? { lastReconciledAt: ledgerSnap.data().lastReconciledAt } : {}),
+          ...(ledgerSnap.data().lastReconciledAt
+            ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
+            : {}),
         });
         txn.set(
           dailyRef,
