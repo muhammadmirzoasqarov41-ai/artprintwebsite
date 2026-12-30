@@ -954,4 +954,567 @@ describe('ARTPRINT Firestore Security Rules', () => {
       })
     );
   });
+
+  it('persists customer, income, and expense documents for authorized roles and enforces unauth/unauthorized blocks', async () => {
+    const nowIso = '2026-12-30T11:00:00.000Z';
+    const dayKey = '2026-12-30';
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    const emp2Db = testEnv.authenticatedContext(EMP2_UID).firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    const makeCustomerPayload = (uid: string, name: string) => ({
+      businessId: BIZ_ID,
+      name,
+      phone: '+998 90 222 33 44',
+      telegramUsername: 'valid_user_1',
+      note: 'Emulator verify',
+      totalDebt: 0,
+      totalPaid: 0,
+      debtBalance: 0,
+      debtEntryCount: 0,
+      createdByUid: uid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    const createAtomic = async (
+      db: typeof ownerDb,
+      uid: string,
+      role: string,
+      type: 'income' | 'expense',
+      amount: number,
+      idemKey: string,
+      txId: string,
+      auditId: string
+    ) => {
+      const txRef = doc(db, 'businesses', BIZ_ID, 'transactions', txId);
+      const idemRef = doc(db, 'businesses', BIZ_ID, 'idempotencyKeys', idemKey);
+      const ledgerRef = doc(db, 'businesses', BIZ_ID, 'meta', 'ledger');
+      const dailyRef = doc(db, 'businesses', BIZ_ID, 'dailySummaries', dayKey);
+      const auditRef = doc(db, 'businesses', BIZ_ID, 'auditLogs', auditId);
+
+      await runTransaction(db, async (txn) => {
+        await txn.get(idemRef);
+        const lSnap = await txn.get(ledgerRef);
+        const dSnap = await txn.get(dailyRef);
+        const ld = lSnap.exists() ? lSnap.data() : {};
+        const dd = dSnap.exists() ? dSnap.data() : {};
+
+        txn.set(txRef, {
+          txNumber: 'AP-261230-VERIFY',
+          businessId: BIZ_ID,
+          type,
+          status: 'confirmed',
+          amount,
+          date: nowIso,
+          category: type === 'income' ? 'Buyurtma' : 'Material',
+          paymentMethod: type === 'income' ? 'cash' : 'card',
+          ...(type === 'income' ? { customerId: 'cust_owner_verify', customerName: 'Owner Client' } : {}),
+          description: 'Persistence check',
+          createdByUid: uid,
+          createdByName: role,
+          createdAt: nowIso,
+        });
+        txn.set(idemRef, {
+          key: idemKey,
+          businessId: BIZ_ID,
+          transactionId: txId,
+          actorUid: uid,
+          operationType: 'transaction_create',
+          createdAt: nowIso,
+        });
+        txn.set(ledgerRef, {
+          schemaVersion: 1,
+          businessId: BIZ_ID,
+          totalIncome: (ld.totalIncome || 0) + (type === 'income' ? amount : 0),
+          totalExpense: (ld.totalExpense || 0) + (type === 'expense' ? amount : 0),
+          cashIncome: (ld.cashIncome || 0) + (type === 'income' ? amount : 0),
+          cashExpense: ld.cashExpense || 0,
+          cashTransferIn: ld.cashTransferIn || 0,
+          cashTransferOut: ld.cashTransferOut || 0,
+          bankIncome: ld.bankIncome || 0,
+          bankExpense: (ld.bankExpense || 0) + (type === 'expense' ? amount : 0),
+          bankTransferIn: ld.bankTransferIn || 0,
+          bankTransferOut: ld.bankTransferOut || 0,
+          confirmedCount: (ld.confirmedCount || 0) + 1,
+          cancelledCount: ld.cancelledCount || 0,
+          totalCount: (ld.totalCount || 0) + 1,
+          updatedAt: nowIso,
+          lastTxId: txId,
+        });
+        txn.set(dailyRef, {
+          businessId: BIZ_ID,
+          dateKey: dayKey,
+          totalIncome: (dd.totalIncome || 0) + (type === 'income' ? amount : 0),
+          totalExpense: (dd.totalExpense || 0) + (type === 'expense' ? amount : 0),
+          cashIncome: (dd.cashIncome || 0) + (type === 'income' ? amount : 0),
+          cashExpense: dd.cashExpense || 0,
+          bankIncome: dd.bankIncome || 0,
+          bankExpense: (dd.bankExpense || 0) + (type === 'expense' ? amount : 0),
+          cashTransferIn: dd.cashTransferIn || 0,
+          cashTransferOut: dd.cashTransferOut || 0,
+          bankTransferIn: dd.bankTransferIn || 0,
+          bankTransferOut: dd.bankTransferOut || 0,
+          confirmedCount: (dd.confirmedCount || 0) + 1,
+          cancelledCount: dd.cancelledCount || 0,
+          updatedAt: nowIso,
+        });
+        txn.set(auditRef, {
+          businessId: BIZ_ID,
+          actorUid: uid,
+          actorName: role,
+          actorRole: role,
+          action: 'transaction_created',
+          targetType: 'transaction',
+          targetId: txId,
+          metadata: { type, amount },
+          createdAt: nowIso,
+        });
+      });
+    };
+
+    // 1. Super Admin creates customer, income, expense & persists all docs
+    await assertSucceeds(setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_owner_verify'), makeCustomerPayload(OWNER_UID, 'Owner Client')));
+    await assertSucceeds(createAtomic(ownerDb, OWNER_UID, 'super_admin', 'income', 100_000, 'idem_own_inc', 'tx_own_inc', 'aud_own_inc'));
+    await assertSucceeds(createAtomic(ownerDb, OWNER_UID, 'super_admin', 'expense', 40_000, 'idem_own_exp', 'tx_own_exp', 'aud_own_exp'));
+
+    // 2. Boss creates customer, income, and expense within maxExpenseAmount
+    await assertSucceeds(setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_boss_verify'), makeCustomerPayload(BOSS_UID, 'Boss Client')));
+    await assertSucceeds(createAtomic(bossDb, BOSS_UID, 'boss', 'income', 200_000, 'idem_boss_inc', 'tx_boss_inc', 'aud_boss_inc'));
+    await assertSucceeds(createAtomic(bossDb, BOSS_UID, 'boss', 'expense', 150_000, 'idem_boss_exp', 'tx_boss_exp', 'aud_boss_exp'));
+
+    // 3. Authorized Employee creates income & expense (customer create remains blocked by RBAC)
+    await assertFails(setDoc(doc(empDb, 'businesses', BIZ_ID, 'customers', 'cust_emp_verify'), makeCustomerPayload(EMP_UID, 'Emp Client')));
+    await assertSucceeds(createAtomic(empDb, EMP_UID, 'employee', 'income', 50_000, 'idem_emp_inc', 'tx_emp_inc', 'aud_emp_inc'));
+    await assertSucceeds(createAtomic(empDb, EMP_UID, 'employee', 'expense', 25_000, 'idem_emp_exp', 'tx_emp_exp', 'aud_emp_exp'));
+
+    // 4. Unauthorized Employee blocked on customer, income, expense
+    await assertFails(setDoc(doc(emp2Db, 'businesses', BIZ_ID, 'customers', 'cust_emp2_verify'), makeCustomerPayload(EMP2_UID, 'Emp2 Client')));
+    await assertFails(createAtomic(emp2Db, EMP2_UID, 'employee', 'income', 10_000, 'idem_emp2_inc', 'tx_emp2_inc', 'aud_emp2_inc'));
+    await assertFails(createAtomic(emp2Db, EMP2_UID, 'employee', 'expense', 10_000, 'idem_emp2_exp', 'tx_emp2_exp', 'aud_emp2_exp'));
+
+    // 5. Unauthenticated blocked on customer, income, expense
+    await assertFails(setDoc(doc(anonDb, 'businesses', BIZ_ID, 'customers', 'cust_anon_verify'), makeCustomerPayload('anon', 'Anon Client')));
+    await assertFails(createAtomic(anonDb, 'anon', 'employee', 'income', 10_000, 'idem_anon_inc', 'tx_anon_inc', 'aud_anon_inc'));
+    await assertFails(createAtomic(anonDb, 'anon', 'employee', 'expense', 10_000, 'idem_anon_exp', 'tx_anon_exp', 'aud_anon_exp'));
+
+    // Verify all persisted records exist in Firestore with expected totals
+    const custSnap = await getDoc(doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_boss_verify'));
+    const txSnap = await getDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_emp_inc'));
+    const ledgerSnap = await getDoc(doc(ownerDb, 'businesses', BIZ_ID, 'meta', 'ledger'));
+    const dailySnap = await getDoc(doc(ownerDb, 'businesses', BIZ_ID, 'dailySummaries', dayKey));
+    const auditSnap = await getDoc(doc(ownerDb, 'businesses', BIZ_ID, 'auditLogs', 'aud_boss_exp'));
+
+    if (!custSnap.exists() || custSnap.data()?.name !== 'Boss Client') {
+      throw new Error('Boss customer was not persisted');
+    }
+    if (!txSnap.exists() || txSnap.data()?.customerId !== 'cust_owner_verify') {
+      throw new Error('Authorized employee income transaction was not persisted');
+    }
+    if (!ledgerSnap.exists() || ledgerSnap.data()?.totalIncome !== 450_000 || ledgerSnap.data()?.totalExpense !== 215_000) {
+      throw new Error(`Unexpected ledger aggregate: ${JSON.stringify(ledgerSnap.data())}`);
+    }
+    if (!dailySnap.exists() || dailySnap.data()?.confirmedCount !== 6) {
+      throw new Error(`Unexpected daily summary: ${JSON.stringify(dailySnap.data())}`);
+    }
+    if (!auditSnap.exists() || auditSnap.data()?.actorUid !== BOSS_UID) {
+      throw new Error('Audit log entry was not persisted');
+    }
+  });
+
+  it('reproduces root-cause failure when legacy member lacks boolean active or has string maxExpenseAmount', async () => {
+    const nowIso = '2026-12-30T11:30:00.000Z';
+    const noActiveUid = 'legacy_no_active_boss';
+    const strLimitUid = 'legacy_str_limit_boss';
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'members', noActiveUid), {
+        uid: noActiveUid,
+        username: 'legacynoactive',
+        displayName: 'Legacy No Active',
+        role: 'boss',
+        canAddTransactions: true,
+        maxExpenseAmount: 500_000,
+        // intentionally omitting `active: true`
+      });
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'members', strLimitUid), {
+        uid: strLimitUid,
+        username: 'legacystrlimit',
+        displayName: 'Legacy Str Limit',
+        role: 'boss',
+        canAddTransactions: true,
+        maxExpenseAmount: '500000',
+        active: true,
+      });
+    });
+
+    const noActiveDb = testEnv.authenticatedContext(noActiveUid).firestore();
+    const strLimitDb = testEnv.authenticatedContext(strLimitUid).firestore();
+
+    // Missing active: true blocks ALL THREE operations (customer, income, expense)
+    await assertFails(
+      setDoc(doc(noActiveDb, 'businesses', BIZ_ID, 'customers', 'cust_no_active'), {
+        businessId: BIZ_ID,
+        name: 'Blocked Legacy Customer',
+        createdByUid: noActiveUid,
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(noActiveDb, 'businesses', BIZ_ID, 'transactions', 'tx_no_active_inc'), {
+        txNumber: 'AP-261230-NOACT1',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: nowIso,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: noActiveUid,
+        createdByName: 'Legacy No Active',
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(noActiveDb, 'businesses', BIZ_ID, 'transactions', 'tx_no_active_exp'), {
+        txNumber: 'AP-261230-NOACT2',
+        businessId: BIZ_ID,
+        type: 'expense',
+        status: 'confirmed',
+        amount: 20_000,
+        date: nowIso,
+        category: 'Siyoh',
+        paymentMethod: 'cash',
+        createdByUid: noActiveUid,
+        createdByName: 'Legacy No Active',
+        createdAt: nowIso,
+      })
+    );
+
+    // String maxExpenseAmount blocks boss expense while income still passes
+    await assertSucceeds(
+      setDoc(doc(strLimitDb, 'businesses', BIZ_ID, 'transactions', 'tx_str_lim_inc'), {
+        txNumber: 'AP-261230-STRLM1',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: nowIso,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: strLimitUid,
+        createdByName: 'Legacy Str Limit',
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(strLimitDb, 'businesses', BIZ_ID, 'transactions', 'tx_str_lim_exp'), {
+        txNumber: 'AP-261230-STRLM2',
+        businessId: BIZ_ID,
+        type: 'expense',
+        status: 'confirmed',
+        amount: 20_000,
+        date: nowIso,
+        category: 'Siyoh',
+        paymentMethod: 'cash',
+        createdByUid: strLimitUid,
+        createdByName: 'Legacy Str Limit',
+        createdAt: nowIso,
+      })
+    );
+  });
+
+  it('covers super_admin edit/cancel, cross-business isolation, active:false, wrong businessId, duplicate idempotencyKey, optional telegramUsername, legacy missing paymentMethod cancel, and atomic rollback on rejected auditLogs', async () => {
+    const nowIso = '2026-12-30T12:00:00.000Z';
+    const OTHER_BIZ_ID = 'other_owner_uid';
+    const INACTIVE_UID = 'inactive_boss_uid';
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      // Separate business for cross-business isolation checks
+      await setDoc(doc(db, 'businesses', OTHER_BIZ_ID), {
+        name: 'Other Print',
+        ownerId: OTHER_BIZ_ID,
+        openingCashBalance: 0,
+        openingBankBalance: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await setDoc(doc(db, 'businesses', OTHER_BIZ_ID, 'transactions', 'tx_other_1'), {
+        txNumber: 'OP-261230-000001',
+        businessId: OTHER_BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 50_000,
+        date: nowIso,
+        category: 'Print',
+        paymentMethod: 'cash',
+        createdByUid: OTHER_BIZ_ID,
+        createdByName: 'Other Owner',
+        createdAt: nowIso,
+      });
+      // Explicit active: false member
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'members', INACTIVE_UID), {
+        uid: INACTIVE_UID,
+        username: 'inactiveboss',
+        displayName: 'Inactive Boss',
+        role: 'boss',
+        canAddTransactions: true,
+        maxExpenseAmount: 500_000,
+        active: false,
+      });
+      // Legacy confirmed tx WITHOUT paymentMethod
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'transactions', 'tx_legacy_no_pm'), {
+        txNumber: 'AP-240101-LEGACY',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 75_000,
+        date: '2024-01-01T10:00:00.000Z',
+        category: 'Banner',
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: '2024-01-01T10:00:00.000Z',
+      });
+      // Pre-existing idempotency key
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'idempotencyKeys', 'idem_existing_1'), {
+        key: 'idem_existing_1',
+        businessId: BIZ_ID,
+        transactionId: 'tx_emp1',
+        actorUid: OWNER_UID,
+        operationType: 'transaction_create',
+        createdAt: nowIso,
+      });
+    });
+
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const inactiveDb = testEnv.authenticatedContext(INACTIVE_UID).firestore();
+
+    // 1. super_admin edit & cancel confirmed tx
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_sa_cycle'), {
+        txNumber: 'AP-261230-SAC001',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 100_000,
+        date: nowIso,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: nowIso,
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_sa_cycle'), {
+        amount: 125_000,
+        paymentMethod: 'card',
+        updatedAt: nowIso,
+        updatedByUid: OWNER_UID,
+        updatedByName: 'Owner',
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_sa_cycle'), {
+        status: 'cancelled',
+        cancelledReason: 'Super admin test cancel',
+        cancelledAt: nowIso,
+        cancelledByUid: OWNER_UID,
+        cancelledByName: 'Owner',
+      })
+    );
+
+    // 2. Cross-business isolation: members of BIZ_ID cannot read/write OTHER_BIZ_ID
+    await assertFails(getDoc(doc(empDb, 'businesses', OTHER_BIZ_ID)));
+    await assertFails(getDocs(collection(empDb, 'businesses', OTHER_BIZ_ID, 'transactions')));
+    await assertFails(getDocs(collection(bossDb, 'businesses', OTHER_BIZ_ID, 'transactions')));
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', OTHER_BIZ_ID, 'transactions', 'tx_cross_write'), {
+        txNumber: 'AP-261230-CROSS1',
+        businessId: OTHER_BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 10_000,
+        date: nowIso,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: nowIso,
+      })
+    );
+
+    // 3. active: false member blocked on customer, income, expense
+    await assertFails(
+      setDoc(doc(inactiveDb, 'businesses', BIZ_ID, 'customers', 'cust_inactive'), {
+        businessId: BIZ_ID,
+        name: 'Blocked Inactive',
+        phone: '+998 90 999 88 77',
+        createdByUid: INACTIVE_UID,
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(inactiveDb, 'businesses', BIZ_ID, 'transactions', 'tx_inactive_inc'), {
+        txNumber: 'AP-261230-INACT1',
+        businessId: BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 10_000,
+        date: nowIso,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: INACTIVE_UID,
+        createdByName: 'Inactive Boss',
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(inactiveDb, 'businesses', BIZ_ID, 'transactions', 'tx_inactive_exp'), {
+        txNumber: 'AP-261230-INACT2',
+        businessId: BIZ_ID,
+        type: 'expense',
+        status: 'confirmed',
+        amount: 10_000,
+        date: nowIso,
+        category: 'Siyoh',
+        paymentMethod: 'cash',
+        createdByUid: INACTIVE_UID,
+        createdByName: 'Inactive Boss',
+        createdAt: nowIso,
+      })
+    );
+
+    // 4. Wrong businessId inside payload denied
+    await assertFails(
+      setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_wrong_biz'), {
+        txNumber: 'AP-261230-WBIZ01',
+        businessId: OTHER_BIZ_ID,
+        type: 'income',
+        status: 'confirmed',
+        amount: 10_000,
+        date: nowIso,
+        category: 'Banner',
+        paymentMethod: 'cash',
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_wrong_biz'), {
+        businessId: OTHER_BIZ_ID,
+        name: 'Wrong Biz Client',
+        phone: '+998 90 333 22 11',
+        createdByUid: BOSS_UID,
+        createdAt: nowIso,
+      })
+    );
+
+    // 5. Duplicate idempotencyKey overwrite/update denied
+    await assertFails(
+      setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'idempotencyKeys', 'idem_existing_1'), {
+        key: 'idem_existing_1',
+        businessId: BIZ_ID,
+        transactionId: 'tx_tampered',
+        actorUid: OWNER_UID,
+        operationType: 'transaction_create',
+        createdAt: nowIso,
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'idempotencyKeys', 'idem_existing_1'), {
+        transactionId: 'tx_tampered',
+      })
+    );
+
+    // 6. Customer without optional telegramUsername succeeds
+    await assertSucceeds(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_no_tg'), {
+        businessId: BIZ_ID,
+        name: 'No Telegram Client',
+        phone: '+998 91 444 55 66',
+        note: '',
+        totalDebt: 0,
+        totalPaid: 0,
+        debtBalance: 0,
+        debtEntryCount: 0,
+        createdByUid: BOSS_UID,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+    );
+
+    // 7. Legacy tx missing paymentMethod can be cancelled while keeping paymentMethod absent/untouched
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_legacy_no_pm'), {
+        status: 'cancelled',
+        cancelledReason: 'Legacy cancel without pm',
+        cancelledAt: nowIso,
+        cancelledByUid: OWNER_UID,
+        cancelledByName: 'Owner',
+      })
+    );
+    const legSnap = await getDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_legacy_no_pm'));
+    if (!legSnap.exists() || 'paymentMethod' in (legSnap.data() || {})) {
+      throw new Error('Legacy transaction paymentMethod should remain untouched on cancel');
+    }
+
+    // 8. Rejected auditLogs write inside runTransaction aborts atomically (NO orphan tx or idempotencyKey)
+    const orphanTxRef = doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_atomic_abort');
+    const orphanIdemRef = doc(bossDb, 'businesses', BIZ_ID, 'idempotencyKeys', 'idem_atomic_abort');
+    const badAuditRef = doc(bossDb, 'businesses', BIZ_ID, 'auditLogs', 'aud_atomic_abort');
+
+    await assertFails(
+      runTransaction(bossDb, async (txn) => {
+        await txn.get(orphanIdemRef);
+        txn.set(orphanTxRef, {
+          txNumber: 'AP-261230-ABORT1',
+          businessId: BIZ_ID,
+          type: 'income',
+          status: 'confirmed',
+          amount: 55_000,
+          date: nowIso,
+          category: 'Banner',
+          paymentMethod: 'cash',
+          createdByUid: BOSS_UID,
+          createdByName: 'Boss',
+          createdAt: nowIso,
+        });
+        txn.set(orphanIdemRef, {
+          key: 'idem_atomic_abort',
+          businessId: BIZ_ID,
+          transactionId: 'tx_atomic_abort',
+          actorUid: BOSS_UID,
+          operationType: 'transaction_create',
+          createdAt: nowIso,
+        });
+        // Intentionally spoof actorRole to 'super_admin' so auditLogs rule rejects the write
+        txn.set(badAuditRef, {
+          businessId: BIZ_ID,
+          actorUid: BOSS_UID,
+          actorName: 'Boss',
+          actorRole: 'super_admin',
+          action: 'transaction_created',
+          targetType: 'transaction',
+          targetId: 'tx_atomic_abort',
+          createdAt: nowIso,
+        });
+      })
+    );
+
+    const [txCheck, idemCheck] = await Promise.all([
+      getDoc(orphanTxRef),
+      getDoc(orphanIdemRef),
+    ]);
+    if (txCheck.exists() || idemCheck.exists()) {
+      throw new Error('Atomic rollback failed: orphan transaction or idempotencyKey persisted');
+    }
+  });
 });

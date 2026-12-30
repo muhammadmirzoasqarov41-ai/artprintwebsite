@@ -3,6 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { compareLedgerCounters, createEmptyLedgerCounters } from '@/lib/accounting';
 import { getRolePermissions, normalizeRole } from '@/lib/authUtils';
 import {
+  EXPECTED_FIREBASE_PROJECT_ID,
+  EXPECTED_FIRESTORE_DATABASE_ID,
+  validateFirestoreDatabaseConfig,
+  type FirebaseClientConfig,
+} from '@/lib/firebaseConfig';
+import { formatFirestoreErrorUz } from '@/lib/firestoreErrors';
+import {
   createLoginGuardBackend,
   LoginGuardStore,
   UpstashRedisLoginGuard,
@@ -238,5 +245,111 @@ describe('ExcelJS compatibility with security overrides', () => {
     await wb2.xlsx.load(buf);
     const readVal = wb2.getWorksheet('Hisobot')?.getCell('B2').value;
     expect(readVal).toBe(1_250_000);
+  });
+});
+
+describe('validateFirestoreDatabaseConfig', () => {
+  const baseCfg: FirebaseClientConfig = {
+    projectId: EXPECTED_FIREBASE_PROJECT_ID,
+    appId: '1:123:web:abc',
+    apiKey: 'fake-key',
+    authDomain: 'example.firebaseapp.com',
+    firestoreDatabaseId: EXPECTED_FIRESTORE_DATABASE_ID,
+    storageBucket: 'example.appspot.com',
+    messagingSenderId: '123456',
+  };
+
+  it('accepts the exact named Firestore database for production project', () => {
+    expect(() => validateFirestoreDatabaseConfig(baseCfg)).not.toThrow();
+  });
+
+  it('rejects empty, default, or (default) database IDs', () => {
+    expect(() => validateFirestoreDatabaseConfig({ ...baseCfg, firestoreDatabaseId: '' })).toThrow(/default/i);
+    expect(() => validateFirestoreDatabaseConfig({ ...baseCfg, firestoreDatabaseId: '(default)' })).toThrow(/default/i);
+    expect(() => validateFirestoreDatabaseConfig({ ...baseCfg, firestoreDatabaseId: 'default' })).toThrow(/default/i);
+  });
+
+  it('rejects mismatched named database ID for the production project', () => {
+    expect(() =>
+      validateFirestoreDatabaseConfig({ ...baseCfg, firestoreDatabaseId: 'wrong-database-id' })
+    ).toThrow(/mos emas/i);
+  });
+
+  it('allows a separate staging project with its own named database ID', () => {
+    expect(() =>
+      validateFirestoreDatabaseConfig({
+        ...baseCfg,
+        projectId: 'artprint-staging-project',
+        firestoreDatabaseId: 'artprint-staging-db',
+      })
+    ).not.toThrow();
+  });
+});
+
+describe('formatFirestoreErrorUz', () => {
+  it('maps permission-denied to explicit cause and non-PII diagnostic context', () => {
+    const genericMsg = formatFirestoreErrorUz(
+      { code: 'permission-denied', message: 'Missing or insufficient permissions.' },
+      'Fallback',
+      {
+        operation: 'income_create',
+        role: 'boss',
+        path: 'businesses/biz_1/transactions',
+        active: true,
+        hasMemberRecord: true,
+        atomicCollections: ['transactions', 'idempotencyKeys', 'meta/ledger', 'dailySummaries', 'auditLogs'],
+      }
+    );
+    expect(genericMsg).toContain('Missing or insufficient permissions');
+    expect(genericMsg).toContain('income_create');
+    expect(genericMsg).toContain('boss');
+    expect(genericMsg).toContain(EXPECTED_FIRESTORE_DATABASE_ID);
+    expect(genericMsg).toContain('idempotencyKeys');
+
+    expect(
+      formatFirestoreErrorUz(new Error('FirebaseError: Missing or insufficient permissions.'), 'Fallback', {
+        operation: 'customer_create',
+        role: 'employee',
+        active: true,
+        hasMemberRecord: true,
+      })
+    ).toMatch(/employee.*mijoz qo'shish taqiqlangan/i);
+
+    expect(
+      formatFirestoreErrorUz({ code: 'permission-denied' }, 'Fallback', {
+        operation: 'expense_create',
+        role: 'boss',
+        active: true,
+        hasMemberRecord: true,
+        maxExpenseAmount: 500_000,
+        amount: 600_000,
+        txType: 'expense',
+      })
+    ).toMatch(/limitidan/i);
+
+    expect(
+      formatFirestoreErrorUz({ code: 'permission-denied' }, 'Fallback', {
+        operation: 'income_create',
+        role: 'employee',
+        active: false,
+        hasMemberRecord: true,
+      })
+    ).toMatch(/active != true/i);
+
+    expect(
+      formatFirestoreErrorUz({ code: 'unauthenticated', message: 'Unauthenticated' }, 'Fallback')
+    ).toMatch(/seansi tugagan/i);
+    expect(
+      formatFirestoreErrorUz({ code: 'unavailable', message: 'client is offline' }, 'Fallback')
+    ).toMatch(/aloqa yo'q/i);
+  });
+
+  it('preserves Uzbek domain errors and hides raw FirebaseError prefixes', () => {
+    expect(
+      formatFirestoreErrorUz(new Error("Summa musbat butun son bo'lishi kerak."), 'Fallback')
+    ).toBe("Summa musbat butun son bo'lishi kerak.");
+    expect(
+      formatFirestoreErrorUz(new Error('FirebaseError: Internal failure'), 'Standart xatolik')
+    ).toBe('Standart xatolik');
   });
 });

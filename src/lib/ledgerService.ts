@@ -18,6 +18,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { logFirestoreDiagnostic } from '@/lib/firestoreErrors';
 import {
   applyDailySummaryDelta,
   applyLedgerDelta,
@@ -262,93 +263,114 @@ export async function atomicCreateTransaction(
   if (values.customerId) payload.customerId = values.customerId.slice(0, 128);
   if (values.customerName) payload.customerName = values.customerName.trim().slice(0, 140);
 
-  return runTransaction(db, async (txn) => {
-    const idemSnap = await txn.get(idemRef);
-    if (idemSnap.exists()) {
-      const existingTxId = idemSnap.data().transactionId;
-      if (typeof existingTxId === 'string') {
-        const existingTxSnap = await txn.get(doc(txCol, existingTxId));
-        if (existingTxSnap.exists()) {
-          return {
-            transaction: mapTransactionDoc(existingTxSnap.id, existingTxSnap.data(), businessId),
-            duplicate: true,
-          };
+  const atomicPaths = [
+    `businesses/${businessId}/transactions/${txRef.id}`,
+    `businesses/${businessId}/idempotencyKeys/${idemKey}`,
+    `businesses/${businessId}/meta/${LEDGER_DOC_ID}`,
+    `businesses/${businessId}/dailySummaries/${dayKey}`,
+    `businesses/${businessId}/auditLogs/${auditRef.id}`,
+  ];
+
+  try {
+    return await runTransaction(db, async (txn) => {
+      const idemSnap = await txn.get(idemRef);
+      if (idemSnap.exists()) {
+        const existingTxId = idemSnap.data().transactionId;
+        if (typeof existingTxId === 'string') {
+          const existingTxSnap = await txn.get(doc(txCol, existingTxId));
+          if (existingTxSnap.exists()) {
+            return {
+              transaction: mapTransactionDoc(existingTxSnap.id, existingTxSnap.data(), businessId),
+              duplicate: true,
+            };
+          }
         }
+        throw new Error('Bu amal allaqachon bajarilgan (takroriy so‘rov bloklandi).');
       }
-      throw new Error('Bu amal allaqachon bajarilgan (takroriy so‘rov bloklandi).');
-    }
 
-    const ledgerSnap = await txn.get(ledgerRef);
-    const dailySnap = ledgerSnap.exists() ? await txn.get(dailyRef) : null;
+      const ledgerSnap = await txn.get(ledgerRef);
+      const dailySnap = ledgerSnap.exists() ? await txn.get(dailyRef) : null;
 
-    // Writes after all reads
-    txn.set(txRef, payload);
-    txn.set(idemRef, {
-      key: idemKey,
-      businessId,
-      transactionId: txRef.id,
-      actorUid,
-      operationType: 'transaction_create',
-      createdAt: nowIso,
-    });
-
-    if (ledgerSnap.exists()) {
-      const delta = computeTransactionDelta(
-        {
-          type: values.type,
-          status: 'confirmed',
-          amount,
-          paymentMethod: values.paymentMethod,
-          toPaymentMethod: values.type === 'transfer' ? values.toPaymentMethod : undefined,
-        },
-        { strict: true }
-      );
-      const nextCounters = applyLedgerDelta(ledgerSnap.data(), delta);
-      txn.set(ledgerRef, {
-        ...nextCounters,
-        schemaVersion: LEDGER_SCHEMA_VERSION,
+      // Writes after all reads
+      txn.set(txRef, payload);
+      txn.set(idemRef, {
+        key: idemKey,
         businessId,
-        updatedAt: nowIso,
-        lastTxId: txRef.id,
-        ...(ledgerSnap.data().lastReconciledAt
-          ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
-          : {}),
+        transactionId: txRef.id,
+        actorUid,
+        operationType: 'transaction_create',
+        createdAt: nowIso,
       });
 
-      const dailyDelta = ledgerDeltaToDailyDelta(delta);
-      const nextDaily = applyDailySummaryDelta(
-        dailySnap?.exists() ? dailySnap.data() : null,
-        dailyDelta,
+      if (ledgerSnap.exists()) {
+        const delta = computeTransactionDelta(
+          {
+            type: values.type,
+            status: 'confirmed',
+            amount,
+            paymentMethod: values.paymentMethod,
+            toPaymentMethod: values.type === 'transfer' ? values.toPaymentMethod : undefined,
+          },
+          { strict: true }
+        );
+        const nextCounters = applyLedgerDelta(ledgerSnap.data(), delta);
+        txn.set(ledgerRef, {
+          ...nextCounters,
+          schemaVersion: LEDGER_SCHEMA_VERSION,
+          businessId,
+          updatedAt: nowIso,
+          lastTxId: txRef.id,
+          ...(ledgerSnap.data().lastReconciledAt
+            ? { lastReconciledAt: normalizeIsoDate(ledgerSnap.data().lastReconciledAt) }
+            : {}),
+        });
+
+        const dailyDelta = ledgerDeltaToDailyDelta(delta);
+        const nextDaily = applyDailySummaryDelta(
+          dailySnap?.exists() ? dailySnap.data() : null,
+          dailyDelta,
+          businessId,
+          dayKey,
+          nowIso
+        );
+        txn.set(dailyRef, nextDaily);
+      }
+
+      txn.set(auditRef, {
         businessId,
-        dayKey,
-        nowIso
-      );
-      txn.set(dailyRef, nextDaily);
-    }
+        actorUid,
+        actorName: actorName.slice(0, 120),
+        actorRole,
+        action: 'transaction_created',
+        targetType: 'transaction',
+        targetId: txRef.id,
+        metadata: {
+          txNumber,
+          type: values.type,
+          amount,
+          paymentMethod: values.paymentMethod,
+          idempotencyKey: idemKey.slice(0, 64),
+        },
+        createdAt: nowIso,
+      });
 
-    txn.set(auditRef, {
-      businessId,
-      actorUid,
-      actorName: actorName.slice(0, 120),
-      actorRole,
-      action: 'transaction_created',
-      targetType: 'transaction',
-      targetId: txRef.id,
-      metadata: {
-        txNumber,
-        type: values.type,
-        amount,
-        paymentMethod: values.paymentMethod,
-        idempotencyKey: idemKey.slice(0, 64),
-      },
-      createdAt: nowIso,
+      return {
+        transaction: mapTransactionDoc(txRef.id, payload, businessId),
+        duplicate: false,
+      };
     });
-
-    return {
-      transaction: mapTransactionDoc(txRef.id, payload, businessId),
-      duplicate: false,
-    };
-  });
+  } catch (err) {
+    logFirestoreDiagnostic({
+      operation: `${values.type}_create`,
+      path: `businesses/${businessId}/transactions/${txRef.id}`,
+      authUid: actorUid,
+      businessId,
+      role: actorRole,
+      error: err,
+      atomicPaths,
+    });
+    throw err;
+  }
 }
 
 export interface AtomicUpdateTransactionParams {
@@ -375,7 +397,8 @@ export async function atomicUpdateTransaction(
   const auditRef = doc(collection(db, 'businesses', businessId, 'auditLogs'));
   const nowIso = new Date().toISOString();
 
-  return runTransaction(db, async (txn) => {
+  try {
+    return await runTransaction(db, async (txn) => {
     const txSnap = await txn.get(txRef);
     if (!txSnap.exists()) {
       throw new Error('Tranzaksiya topilmadi.');
@@ -558,7 +581,24 @@ export async function atomicUpdateTransaction(
       updatedByUid: actorUid,
       updatedByName: actorName.slice(0, 120),
     };
-  });
+    });
+  } catch (err) {
+    logFirestoreDiagnostic({
+      operation: 'transaction_update',
+      path: `businesses/${businessId}/transactions/${txId}`,
+      authUid: actorUid,
+      businessId,
+      role: actorRole,
+      error: err,
+      atomicPaths: [
+        `businesses/${businessId}/transactions/${txId}`,
+        `businesses/${businessId}/meta/${LEDGER_DOC_ID}`,
+        `businesses/${businessId}/dailySummaries/*`,
+        `businesses/${businessId}/auditLogs/${auditRef.id}`,
+      ],
+    });
+    throw err;
+  }
 }
 
 export interface AtomicCancelTransactionParams {
@@ -588,7 +628,8 @@ export async function atomicCancelTransaction(
   const auditRef = doc(collection(db, 'businesses', businessId, 'auditLogs'));
   const nowIso = new Date().toISOString();
 
-  return runTransaction(db, async (txn) => {
+  try {
+    return await runTransaction(db, async (txn) => {
     const txSnap = await txn.get(txRef);
     if (!txSnap.exists()) {
       throw new Error('Tranzaksiya topilmadi.');
@@ -666,7 +707,24 @@ export async function atomicCancelTransaction(
       cancelledByUid: actorUid,
       cancelledByName: actorName.slice(0, 120),
     };
-  });
+    });
+  } catch (err) {
+    logFirestoreDiagnostic({
+      operation: 'transaction_cancel',
+      path: `businesses/${businessId}/transactions/${txId}`,
+      authUid: actorUid,
+      businessId,
+      role: actorRole,
+      error: err,
+      atomicPaths: [
+        `businesses/${businessId}/transactions/${txId}`,
+        `businesses/${businessId}/meta/${LEDGER_DOC_ID}`,
+        `businesses/${businessId}/dailySummaries/*`,
+        `businesses/${businessId}/auditLogs/${auditRef.id}`,
+      ],
+    });
+    throw err;
+  }
 }
 
 /**
@@ -974,7 +1032,8 @@ export async function atomicAddCustomerDebtEntry(params: {
   const linkedTxRef = type === 'payment' && recordInCashbox ? doc(txCol) : null;
   const txNumber = linkedTxRef ? generateTxNumber(new Date(entryDate)) : undefined;
 
-  return runTransaction(db, async (txn) => {
+  try {
+    return await runTransaction(db, async (txn) => {
     const idemSnap = await txn.get(idemRef);
     if (idemSnap.exists()) {
       const existingEntryId = idemSnap.data().transactionId;
@@ -1134,6 +1193,23 @@ export async function atomicAddCustomerDebtEntry(params: {
       duplicate: false,
     };
   });
+  } catch (err) {
+    logFirestoreDiagnostic({
+      operation: `customer_debt_${type}`,
+      path: `businesses/${businessId}/customers/${customerId}/debtEntries/${entryRef.id}`,
+      authUid: actorUid,
+      businessId,
+      role: actorRole,
+      error: err,
+      atomicPaths: [
+        `businesses/${businessId}/customers/${customerId}`,
+        `businesses/${businessId}/customers/${customerId}/debtEntries/${entryRef.id}`,
+        `businesses/${businessId}/idempotencyKeys/${idemKey}`,
+        `businesses/${businessId}/auditLogs/${auditRef.id}`,
+      ],
+    });
+    throw err;
+  }
 }
 
 /**
@@ -1160,7 +1236,8 @@ export async function atomicCancelCustomerDebtEntry(params: {
   const ledgerRef = doc(db, 'businesses', businessId, 'meta', LEDGER_DOC_ID);
   const auditRef = doc(collection(db, 'businesses', businessId, 'auditLogs'));
 
-  await runTransaction(db, async (txn) => {
+  try {
+    await runTransaction(db, async (txn) => {
     const [custSnap, entrySnap] = await Promise.all([txn.get(custRef), txn.get(entryRef)]);
     if (!custSnap.exists() || !entrySnap.exists()) {
       throw new Error('Mijoz yoki qarz yozuvi topilmadi.');
@@ -1259,6 +1336,22 @@ export async function atomicCancelCustomerDebtEntry(params: {
       createdAt: nowIso,
     });
   });
+  } catch (err) {
+    logFirestoreDiagnostic({
+      operation: 'customer_debt_cancel',
+      path: `businesses/${businessId}/customers/${customerId}/debtEntries/${entryId}`,
+      authUid: actorUid,
+      businessId,
+      role: actorRole,
+      error: err,
+      atomicPaths: [
+        `businesses/${businessId}/customers/${customerId}`,
+        `businesses/${businessId}/customers/${customerId}/debtEntries/${entryId}`,
+        `businesses/${businessId}/auditLogs/${auditRef.id}`,
+      ],
+    });
+    throw err;
+  }
 }
 
 /**

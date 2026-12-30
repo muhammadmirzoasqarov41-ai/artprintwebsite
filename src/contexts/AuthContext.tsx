@@ -39,7 +39,7 @@ import {
   normalizeUsername,
   usernameToAuthEmail,
 } from '@/lib/authUtils';
-import { buildFirestoreErrorInfo, OperationType } from '@/lib/firestoreErrors';
+import { buildFirestoreErrorInfo, logFirestoreDiagnostic, OperationType } from '@/lib/firestoreErrors';
 
 export type { UserPreferences };
 
@@ -152,19 +152,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
 
       try {
+        let userReadError: unknown = null;
+        let sysReadError: unknown = null;
         const [userSnap, sysSnap] = await Promise.all([
-          readDocFresh(userDocRef).catch(() => null),
-          readDocFresh(doc(db, 'system', 'config')).catch(() => null),
+          readDocFresh(userDocRef).catch((err) => {
+            userReadError = err;
+            logFirestoreDiagnostic({
+              operation: 'auth_user_read',
+              path: `users/${currentUser.uid}`,
+              authUid: currentUser.uid,
+              businessId: null,
+              role: null,
+              error: err,
+            });
+            return null;
+          }),
+          readDocFresh(doc(db, 'system', 'config')).catch((err) => {
+            sysReadError = err;
+            logFirestoreDiagnostic({
+              operation: 'auth_system_config_read',
+              path: 'system/config',
+              authUid: currentUser.uid,
+              businessId: null,
+              role: null,
+              error: err,
+            });
+            return null;
+          }),
         ]);
         const sysData = sysSnap?.exists() ? sysSnap.data() : null;
         const userData = userSnap?.exists() ? userSnap.data() : null;
+
+        const hasUserBusinessId = Boolean(
+          userData && typeof userData.businessId === 'string' && userData.businessId.trim()
+        );
+        const hasSysBusinessId = Boolean(
+          sysData && typeof sysData.businessId === 'string' && sysData.businessId.trim()
+        );
+
+        // Allow first-time owner bootstrap ONLY when BOTH reads succeeded cleanly and neither doc exists.
+        const canBootstrapOwner =
+          !userReadError && !sysReadError && !userSnap?.exists() && !sysSnap?.exists();
+
+        if (!hasUserBusinessId && !hasSysBusinessId && !canBootstrapOwner) {
+          setDeactivatedNotice(
+            "Foydalanuvchi profili yoki biznes konfiguratsiyasi o'qilmadi. Administrator bilan bog'laning."
+          );
+          await firebaseSignOut(auth);
+          setLoading(false);
+          setAuthReady(true);
+          return;
+        }
 
         const isPrimaryAdmin =
           Boolean(sysData?.primaryAdminUid && currentUser.uid === sysData.primaryAdminUid);
 
         const resolvedBusinessId =
-          (userData && typeof userData.businessId === 'string' && userData.businessId) ||
-          (sysData && typeof sysData.businessId === 'string' && sysData.businessId) ||
+          (hasUserBusinessId ? (userData!.businessId as string).trim() : '') ||
+          (hasSysBusinessId ? (sysData!.businessId as string).trim() : '') ||
           currentUser.uid;
 
         let username =
@@ -193,18 +238,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Read authoritative member record from server before committing role or writing anything
         const memberRef = doc(db, 'businesses', resolvedBusinessId, 'members', currentUser.uid);
-        const memberSnap = await readDocFresh(memberRef).catch(() => null);
+        let memberReadError: unknown = null;
+        const memberSnap = await readDocFresh(memberRef).catch((err) => {
+          memberReadError = err;
+          logFirestoreDiagnostic({
+            operation: 'auth_member_read',
+            path: `businesses/${resolvedBusinessId}/members/${currentUser.uid}`,
+            authUid: currentUser.uid,
+            businessId: resolvedBusinessId,
+            role: resolvedRole,
+            error: err,
+          });
+          return null;
+        });
+
+        if (memberReadError && !isSelfOwner) {
+          setDeactivatedNotice(
+            "A'zolik ma'lumotlarini o'qib bo'lmadi. Administrator bilan bog'laning."
+          );
+          await firebaseSignOut(auth);
+          setLoading(false);
+          setAuthReady(true);
+          return;
+        }
+
         const mData = memberSnap?.exists() ? memberSnap.data() : null;
 
         if (mData) {
-          if (mData.active === false && !isSelfOwner) {
-            setDeactivatedNotice("Sizning hisobingiz faol emas (bloklangan). Administrator bilan bog'laning.");
+          resolvedRole = normalizeRole(mData.role, isSelfOwner);
+          if (typeof mData.active !== 'boolean' && !isSelfOwner) {
+            logFirestoreDiagnostic({
+              operation: 'auth_member_schema_mismatch',
+              path: `businesses/${resolvedBusinessId}/members/${currentUser.uid}`,
+              authUid: currentUser.uid,
+              businessId: resolvedBusinessId,
+              role: resolvedRole,
+              error: new Error("members/{uid}.active is missing or not boolean; Firestore Rules require active == true."),
+            });
+          }
+          if (
+            'maxExpenseAmount' in mData &&
+            mData.maxExpenseAmount !== null &&
+            typeof mData.maxExpenseAmount !== 'number' &&
+            !isSelfOwner
+          ) {
+            logFirestoreDiagnostic({
+              operation: 'auth_member_schema_mismatch',
+              path: `businesses/${resolvedBusinessId}/members/${currentUser.uid}`,
+              authUid: currentUser.uid,
+              businessId: resolvedBusinessId,
+              role: resolvedRole,
+              error: new Error("members/{uid}.maxExpenseAmount is not numeric; Firestore Rules require number."),
+            });
+          }
+          if (mData.active !== true && !isSelfOwner) {
+            setDeactivatedNotice("Sizning hisobingiz faol emas (bloklangan yoki to'liq sozlanmagan). Administrator bilan bog'laning.");
             await firebaseSignOut(auth);
             setLoading(false);
             setAuthReady(true);
             return;
           }
-          resolvedRole = normalizeRole(mData.role, isSelfOwner);
           if (typeof mData.mustChangePassword === 'boolean') {
             resolvedMustChange = mData.mustChangePassword;
           }
@@ -230,6 +323,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRole(resolvedRole);
         setMustChangePassword(resolvedMustChange);
         if (mData) {
+          const safeMaxExpense =
+            typeof mData.maxExpenseAmount === 'number' && Number.isFinite(mData.maxExpenseAmount)
+              ? mData.maxExpenseAmount
+              : 0;
           setMemberRecord({
             id: memberSnap!.id,
             uid: mData.uid || currentUser.uid,
@@ -239,8 +336,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             phone: mData.phone || '',
             role: resolvedRole,
             canAddTransactions: Boolean(mData.canAddTransactions),
-            maxExpenseAmount: Number(mData.maxExpenseAmount) || 0,
-            active: mData.active !== false,
+            maxExpenseAmount: safeMaxExpense,
+            active: isSelfOwner ? true : mData.active === true,
             mustChangePassword: Boolean(mData.mustChangePassword),
             createdAt: mData.createdAt || nowIso,
             lastLoginAt: mData.lastLoginAt || nowIso,
@@ -267,12 +364,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (!snap.exists()) return;
             const d = snap.data();
             const liveIsOwner = resolvedBusinessId === currentUser.uid || isPrimaryAdmin;
-            if (d.active === false && !liveIsOwner) {
+            if (d.active !== true && !liveIsOwner) {
               setDeactivatedNotice("Sizning hisobingiz administrator tomonidan faolsizlantirildi.");
               firebaseSignOut(auth);
               return;
             }
             const liveRole = normalizeRole(d.role, liveIsOwner);
+            const liveMaxExpense =
+              typeof d.maxExpenseAmount === 'number' && Number.isFinite(d.maxExpenseAmount)
+                ? d.maxExpenseAmount
+                : 0;
             setRole(liveRole);
             setMustChangePassword(Boolean(d.mustChangePassword));
             setMemberRecord({
@@ -284,8 +385,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               phone: d.phone || '',
               role: liveRole,
               canAddTransactions: Boolean(d.canAddTransactions),
-              maxExpenseAmount: Number(d.maxExpenseAmount) || 0,
-              active: d.active !== false,
+              maxExpenseAmount: liveMaxExpense,
+              active: liveIsOwner ? true : d.active === true,
               mustChangePassword: Boolean(d.mustChangePassword),
               createdAt: d.createdAt || nowIso,
               lastLoginAt: d.lastLoginAt || nowIso,

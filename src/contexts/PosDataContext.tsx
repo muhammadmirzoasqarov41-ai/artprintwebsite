@@ -24,7 +24,13 @@ import {
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAlert } from '@/contexts/AlertContext';
-import { buildFirestoreErrorInfo, OperationType } from '@/lib/firestoreErrors';
+import {
+  buildFirestoreErrorInfo,
+  formatFirestoreErrorUz,
+  logFirestoreDiagnostic,
+  OperationType,
+  type FirestoreErrorDisplayContext,
+} from '@/lib/firestoreErrors';
 import { assertSafeIntUzs, toIntUzs } from '@/lib/currencyUtils';
 import {
   computeAccountingSummary,
@@ -89,12 +95,12 @@ function getErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
-function getErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message;
-  if (typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string' && err.message) {
-    return err.message;
-  }
-  return fallback;
+function getErrorMessage(
+  err: unknown,
+  fallback: string,
+  context?: FirestoreErrorDisplayContext
+): string {
+  return formatFirestoreErrorUz(err, fallback, context);
 }
 
 type BusinessSettingsUpdateFields = {
@@ -357,8 +363,15 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           metadata: metadata || {},
           createdAt: new Date().toISOString(),
         });
-      } catch {
-        // Non-blocking audit log
+      } catch (err) {
+        logFirestoreDiagnostic({
+          operation: 'audit_log_create',
+          path: `businesses/${businessId}/auditLogs`,
+          authUid: user.uid,
+          businessId,
+          role,
+          error: err,
+        });
       }
     },
     [user, businessId, actorName, role]
@@ -442,7 +455,15 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
             setLedgerInitialized(false);
           }
         },
-        () => {
+        (err) => {
+          logFirestoreDiagnostic({
+            operation: 'ledger_read',
+            path: `businesses/${businessId}/meta/${LEDGER_DOC_ID}`,
+            authUid: user.uid,
+            businessId,
+            role,
+            error: err,
+          });
           setLedgerAggregate(null);
           setLedgerInitialized(false);
         }
@@ -517,7 +538,16 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
             list.sort((a, b) => a.name.localeCompare(b.name));
             setCustomers(list);
           },
-          () => {}
+          (err) => {
+            logFirestoreDiagnostic({
+              operation: 'customers_list',
+              path: `businesses/${businessId}/customers`,
+              authUid: user.uid,
+              businessId,
+              role,
+              error: err,
+            });
+          }
         )
       );
     } else {
@@ -677,7 +707,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [user, businessId, perms.isBossOrAdmin, perms.canViewCustomers, perms.canViewAuditLogs, perms.isSuperAdmin, authReady, authLoading]);
+  }, [user, businessId, role, perms.isBossOrAdmin, perms.canViewCustomers, perms.canViewAuditLogs, perms.isSuperAdmin, authReady, authLoading]);
 
   const maxExpenseLimit = perms.isBoss ? toIntUzs(memberRecord?.maxExpenseAmount ?? 0) : 0;
 
@@ -848,7 +878,29 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         }
         return res.transaction;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Tranzaksiyani saqlab bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Tranzaksiyani saqlab bo'lmadi.", {
+            operation: `${values.type}_create`,
+            path: `businesses/${businessId}/transactions`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            canAddTransactions: memberRecord ? memberRecord.canAddTransactions : null,
+            maxExpenseAmount: perms.isBoss ? maxExpenseLimit : null,
+            amount,
+            paymentMethod: values.paymentMethod,
+            txType: values.type,
+            atomicCollections: [
+              'transactions',
+              'idempotencyKeys',
+              'meta/ledger',
+              'dailySummaries',
+              'auditLogs',
+            ],
+          }),
+          'Xatolik'
+        );
         return null;
       }
     },
@@ -859,6 +911,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       perms.canAddExpense,
       perms.canAddTransfer,
       perms.isBoss,
+      memberRecord,
       maxExpenseLimit,
       actorName,
       role,
@@ -903,11 +956,27 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success('Tranzaksiya yangilandi va balanslar atomar qayta hisoblandi.', 'Yangilandi');
         return true;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Tranzaksiyani yangilab bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Tranzaksiyani yangilab bo'lmadi.", {
+            operation: 'transaction_update',
+            path: `businesses/${businessId}/transactions/${txId}`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            canAddTransactions: memberRecord ? memberRecord.canAddTransactions : null,
+            maxExpenseAmount: perms.isBoss ? maxExpenseLimit : null,
+            amount: nextValues.amount ?? null,
+            paymentMethod: nextValues.paymentMethod ?? null,
+            txType: nextValues.type ?? null,
+            atomicCollections: ['transactions', 'meta/ledger', 'dailySummaries', 'auditLogs'],
+          }),
+          'Xatolik'
+        );
         return false;
       }
     },
-    [user, businessId, perms.canEditTransaction, perms.isSuperAdmin, perms.isBoss, maxExpenseLimit, actorName, role, success, error]
+    [user, businessId, perms.canEditTransaction, perms.isSuperAdmin, perms.isBoss, memberRecord, maxExpenseLimit, actorName, role, success, error]
   );
 
   const cancelTransaction = useCallback(
@@ -929,11 +998,23 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success('Tranzaksiya bekor qilindi. Balans va foyda qayta hisoblandi.', 'Bekor qilindi');
         return true;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Bekor qilib bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Bekor qilib bo'lmadi.", {
+            operation: 'transaction_cancel',
+            path: `businesses/${businessId}/transactions/${txId}`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            canAddTransactions: memberRecord ? memberRecord.canAddTransactions : null,
+            atomicCollections: ['transactions', 'meta/ledger', 'dailySummaries', 'auditLogs'],
+          }),
+          'Xatolik'
+        );
         return false;
       }
     },
-    [user, businessId, perms.canCancelTransaction, actorName, role, success, error]
+    [user, businessId, perms.canCancelTransaction, memberRecord, actorName, role, success, error]
   );
 
   const addCustomer = useCallback(
@@ -991,11 +1072,30 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success(`${validation.data.name} mijozlar bazasiga qo'shildi.`, 'Saqlandi');
         return { id: ref.id, ...payload };
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Mijozni qo'shib bo'lmadi."), 'Xatolik');
+        logFirestoreDiagnostic({
+          operation: 'customer_create',
+          path: `businesses/${businessId}/customers`,
+          authUid: user.uid,
+          businessId,
+          role,
+          error: err,
+        });
+        error(
+          getErrorMessage(err, "Mijozni qo'shib bo'lmadi.", {
+            operation: 'customer_create',
+            path: `businesses/${businessId}/customers`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            canAddTransactions: memberRecord ? memberRecord.canAddTransactions : null,
+          }),
+          'Xatolik'
+        );
         return null;
       }
     },
-    [user, businessId, perms.canViewCustomers, customers, writeAuditLog, success, error]
+    [user, businessId, role, memberRecord, perms.canViewCustomers, customers, writeAuditLog, success, error]
   );
 
   const updateCustomer = useCallback(
@@ -1027,11 +1127,30 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success("Mijoz ma'lumotlari yangilandi.", 'Yangilandi');
         return true;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Mijozni yangilab bo'lmadi."), 'Xatolik');
+        logFirestoreDiagnostic({
+          operation: 'customer_update',
+          path: `businesses/${businessId}/customers/${id}`,
+          authUid: user.uid,
+          businessId,
+          role,
+          error: err,
+        });
+        error(
+          getErrorMessage(err, "Mijozni yangilab bo'lmadi.", {
+            operation: 'customer_update',
+            path: `businesses/${businessId}/customers/${id}`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            canAddTransactions: memberRecord ? memberRecord.canAddTransactions : null,
+          }),
+          'Xatolik'
+        );
         return false;
       }
     },
-    [user, businessId, perms.canViewCustomers, customers, writeAuditLog, success, error]
+    [user, businessId, role, memberRecord, perms.canViewCustomers, customers, writeAuditLog, success, error]
   );
 
   const deleteCustomer = useCallback(
@@ -1048,11 +1167,21 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success("Mijoz o'chirildi.", "O'chirildi");
         return true;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Mijozni o'chirib bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Mijozni o'chirib bo'lmadi.", {
+            operation: 'customer_delete',
+            path: `businesses/${businessId}/customers/${id}`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+          }),
+          'Xatolik'
+        );
         return false;
       }
     },
-    [user, businessId, perms.isSuperAdmin, customers, writeAuditLog, success, error]
+    [user, businessId, role, memberRecord, perms.isSuperAdmin, customers, writeAuditLog, success, error]
   );
 
   const fetchCustomerHistory = useCallback(
@@ -1108,11 +1237,22 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success(res.duplicate ? `${label} (takroriy so'rov bloklandi).` : `${label}.`, 'Saqlandi');
         return res.entry;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Qarz operatsiyasini saqlab bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Qarz operatsiyasini saqlab bo'lmadi.", {
+            operation: `customer_debt_${input.type}`,
+            path: `businesses/${businessId}/customers/${input.customerId}/debtEntries`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            atomicCollections: ['customers', 'debtEntries', 'idempotencyKeys', 'auditLogs'],
+          }),
+          'Xatolik'
+        );
         return null;
       }
     },
-    [user, businessId, perms.canViewCustomers, actorName, role, success, error]
+    [user, businessId, memberRecord, perms.canViewCustomers, actorName, role, success, error]
   );
 
   const cancelCustomerDebt = useCallback(
@@ -1134,11 +1274,22 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         success('Qarz yozuvi va bog‘langan kassa operatsiyasi bekor qilindi.', 'Bekor qilindi');
         return true;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Qarz yozuvini bekor qilib bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Qarz yozuvini bekor qilib bo'lmadi.", {
+            operation: 'customer_debt_cancel',
+            path: `businesses/${businessId}/customers/${customerId}/debtEntries/${entryId}`,
+            role,
+            businessId,
+            active: memberRecord ? memberRecord.active : null,
+            hasMemberRecord: Boolean(memberRecord),
+            atomicCollections: ['customers', 'debtEntries', 'auditLogs'],
+          }),
+          'Xatolik'
+        );
         return false;
       }
     },
-    [user, businessId, perms.isSuperAdmin, actorName, role, success, error]
+    [user, businessId, memberRecord, perms.isSuperAdmin, actorName, role, success, error]
   );
 
   const reconcileCustomer = useCallback(

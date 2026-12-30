@@ -8,7 +8,11 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
-import { getFirebaseClientConfig, hasValidMeasurementId } from '@/lib/firebaseConfig';
+import {
+  getFirebaseClientConfig,
+  hasValidMeasurementId,
+  validateFirestoreDatabaseConfig,
+} from '@/lib/firebaseConfig';
 
 const firebaseConfig = getFirebaseClientConfig();
 
@@ -16,13 +20,15 @@ export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId
 );
 
+validateFirestoreDatabaseConfig(firebaseConfig);
+
 const app: FirebaseApp = getApps().length
   ? getApp()
   : initializeApp(firebaseConfig);
 
 const auth: Auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
-// CRITICAL: Always pass firebaseConfig.firestoreDatabaseId (never rely on '(default)')
+// CRITICAL: Always pass validated named firebaseConfig.firestoreDatabaseId (never rely on '(default)')
 const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 const storage: FirebaseStorage = getStorage(app);
 
