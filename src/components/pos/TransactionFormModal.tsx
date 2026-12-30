@@ -3,6 +3,8 @@
 import * as React from 'react';
 import { AlertTriangle, ArrowLeftRight, Banknote, CreditCard, Printer } from 'lucide-react';
 import { CatLoader } from '@/components/pos/CatLoader';
+import { CustomerPicker } from '@/components/pos/CustomerPicker';
+import { QuickAddCustomerModal } from '@/components/pos/QuickAddCustomerModal';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +20,7 @@ import {
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
   ENTRY_PAYMENT_METHODS,
+  type Customer,
   type EntryPaymentMethod,
   type PosTransaction,
   type TransactionType,
@@ -54,6 +57,9 @@ export function TransactionFormModal({
     customers,
     addTransaction,
     updateTransaction,
+    addCustomer,
+    canViewCustomers,
+    canManageCustomers,
     canAddTransfer,
     maxExpenseLimit,
   } = usePosData();
@@ -67,10 +73,19 @@ export function TransactionFormModal({
   const [toPaymentMethod, setToPaymentMethod] = React.useState<EntryPaymentMethod | ''>('');
   const [customerId, setCustomerId] = React.useState('');
   const [customerNameText, setCustomerNameText] = React.useState('');
+  const [recentlyCreatedCustomer, setRecentlyCreatedCustomer] = React.useState<Customer | null>(null);
+  const [customerError, setCustomerError] = React.useState<string | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = React.useState(false);
   const [description, setDescription] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const idempotencyKeyRef = React.useRef<string>(generateIdempotencyKey('tx'));
+
+  const availableCustomers = React.useMemo(() => {
+    if (!recentlyCreatedCustomer) return customers;
+    if (customers.some((c) => c.id === recentlyCreatedCustomer.id)) return customers;
+    return [recentlyCreatedCustomer, ...customers];
+  }, [customers, recentlyCreatedCustomer]);
 
   const isLegacyMissingMethod = Boolean(
     editingTransaction && !isValidEntryPaymentMethod(editingTransaction.paymentMethod)
@@ -79,6 +94,7 @@ export function TransactionFormModal({
   React.useEffect(() => {
     if (!open) return;
     setFormError(null);
+    setCustomerError(null);
     idempotencyKeyRef.current = generateIdempotencyKey('tx');
     if (editingTransaction) {
       setType(editingTransaction.type);
@@ -138,7 +154,8 @@ export function TransactionFormModal({
 
   const strictAmount = parseStrictIntUzs(amountRaw, { positive: true });
   const parsedAmount = strictAmount.ok ? strictAmount.value : 0;
-  const hasCustomerDirectory = customers.length > 0;
+  const hasCustomerDirectory = availableCustomers.length > 0;
+  const requireCustomer = !editingTransaction && type === 'income';
 
   const handleSubmit = async (printAfter: boolean) => {
     if (!strictAmount.ok) {
@@ -165,20 +182,23 @@ export function TransactionFormModal({
     }
 
     const selectedCustomer = hasCustomerDirectory
-      ? customers.find((c) => c.id === customerId)
+      ? availableCustomers.find((c) => c.id === customerId)
       : undefined;
+
+    if (requireCustomer && !selectedCustomer) {
+      setCustomerError('Iltimos, mijozni tanlang');
+      setFormError('Iltimos, mijozni tanlang');
+      return;
+    }
 
     const finalCustomerId =
       type === 'income'
-        ? hasCustomerDirectory
-          ? selectedCustomer?.id || ''
-          : editingTransaction?.customerId || ''
+        ? selectedCustomer?.id || (!requireCustomer ? editingTransaction?.customerId || '' : '')
         : '';
     const finalCustomerName =
       type === 'income'
-        ? hasCustomerDirectory
-          ? selectedCustomer?.name || ''
-          : customerNameText.trim()
+        ? selectedCustomer?.name ||
+          (!requireCustomer ? (canViewCustomers ? editingTransaction?.customerName || '' : customerNameText.trim()) : '')
         : '';
 
     if ((editingTransaction || type === 'transfer') && !isValidDateKey(dateKey)) {
@@ -271,6 +291,7 @@ export function TransactionFormModal({
         : "Hisoblararo o'tkazma";
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[520px] p-0 overflow-hidden bg-card border-border rounded-xl">
         <div className="px-6 py-4 pr-10 border-b border-border bg-card">
@@ -530,26 +551,32 @@ export function TransactionFormModal({
             </div>
           )}
 
-          {/* Customer (for income, optional) */}
+          {/* Customer (mandatory for new income; optional/preserved when editing) */}
           {type === 'income' && (
-            <div className="space-y-1.5">
-              <Label htmlFor="pos-tx-customer">Mijoz (ixtiyoriy)</Label>
-              {hasCustomerDirectory ? (
-                <select
-                  id="pos-tx-customer"
-                  value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <option value="">Mijoz tanlanmagan</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                      {c.phone ? ` (${c.phone})` : ''}
-                    </option>
-                  ))}
-                </select>
-              ) : (
+            canViewCustomers ? (
+              <CustomerPicker
+                id="pos-tx-customer"
+                customers={availableCustomers}
+                selectedCustomerId={customerId}
+                onSelect={(nextId) => {
+                  setCustomerId(nextId);
+                  setCustomerError(null);
+                  if (formError === 'Iltimos, mijozni tanlang') {
+                    setFormError(null);
+                  }
+                }}
+                canAddCustomer={canManageCustomers}
+                onAddClick={() => setQuickAddOpen(true)}
+                required={requireCustomer}
+                error={customerError}
+              />
+            ) : requireCustomer ? (
+              <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
+                Yangi kirim uchun mijoz tanlash majburiy. Mijozlar bazasidan tanlash va yangi mijoz qo&apos;shish huquqi faqat Boss va Super Admin rollariga berilgan.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="pos-tx-customer">Mijoz</Label>
                 <Input
                   id="pos-tx-customer"
                   value={customerNameText}
@@ -557,8 +584,8 @@ export function TransactionFormModal({
                   placeholder="Mijoz ismi (ixtiyoriy)"
                   maxLength={140}
                 />
-              )}
-            </div>
+              </div>
+            )
           )}
 
           {/* Optional Description */}
@@ -633,5 +660,22 @@ export function TransactionFormModal({
         </form>
       </DialogContent>
     </Dialog>
+    {canManageCustomers && (
+      <QuickAddCustomerModal
+        open={quickAddOpen}
+        onOpenChange={setQuickAddOpen}
+        existingCustomers={availableCustomers}
+        onCreateCustomer={addCustomer}
+        onCreated={(created) => {
+          setRecentlyCreatedCustomer(created);
+          setCustomerId(created.id);
+          setCustomerError(null);
+          if (formError === 'Iltimos, mijozni tanlang') {
+            setFormError(null);
+          }
+        }}
+      />
+    )}
+    </>
   );
 }

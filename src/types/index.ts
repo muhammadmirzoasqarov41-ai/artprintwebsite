@@ -153,6 +153,7 @@ export interface Customer {
   businessId: string;
   name: string;
   phone?: string;
+  telegramUsername?: string;
   note?: string;
   createdByUid: string;
   createdAt: string;

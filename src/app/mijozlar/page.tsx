@@ -29,6 +29,7 @@ import {
 } from '@/types';
 import { formatUzs, parseStrictIntUzs, toIntUzs } from '@/lib/currencyUtils';
 import { generateIdempotencyKey, isValidEntryPaymentMethod } from '@/lib/accounting';
+import { filterCustomersByQuery, formatTelegramUsername } from '@/lib/customerUtils';
 import { formatDateTimeUz } from '@/lib/dateUtils';
 
 export default function CustomersPage() {
@@ -53,6 +54,7 @@ export default function CustomersPage() {
   const [editing, setEditing] = React.useState<Customer | null>(null);
   const [name, setName] = React.useState('');
   const [phone, setPhone] = React.useState('');
+  const [telegramUsername, setTelegramUsername] = React.useState('');
   const [note, setNote] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
@@ -115,11 +117,17 @@ export default function CustomersPage() {
   }, [customers]);
 
   const filtered = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     if (!q) return customers;
-    return customers.filter((c) =>
-      `${c.name} ${c.phone || ''} ${c.note || ''}`.toLowerCase().includes(q)
-    );
+    const base = filterCustomersByQuery(customers, q);
+    const ids = new Set(base.map((c) => c.id));
+    const lower = q.toLowerCase();
+    for (const c of customers) {
+      if (!ids.has(c.id) && (c.note || '').toLowerCase().includes(lower)) {
+        base.push(c);
+      }
+    }
+    return base;
   }, [customers, searchQuery]);
 
   const refreshCustomerDetails = React.useCallback(
@@ -154,6 +162,7 @@ export default function CustomersPage() {
     setEditing(null);
     setName('');
     setPhone('');
+    setTelegramUsername('');
     setNote('');
     setModalOpen(true);
   };
@@ -162,6 +171,7 @@ export default function CustomersPage() {
     setEditing(c);
     setName(c.name);
     setPhone(c.phone || '');
+    setTelegramUsername(c.telegramUsername || '');
     setNote(c.note || '');
     setModalOpen(true);
   };
@@ -172,10 +182,10 @@ export default function CustomersPage() {
     setSubmitting(true);
     try {
       if (editing) {
-        const ok = await updateCustomer(editing.id, { name, phone, note });
+        const ok = await updateCustomer(editing.id, { name, phone, telegramUsername, note });
         if (ok) setModalOpen(false);
       } else {
-        const created = await addCustomer({ name, phone, note });
+        const created = await addCustomer({ name, phone, telegramUsername, note });
         if (created) setModalOpen(false);
       }
     } finally {
@@ -443,6 +453,15 @@ export default function CustomersPage() {
               />
             </div>
             <div className="space-y-1.5">
+              <Label htmlFor="cust-tg">Telegram username (ixtiyoriy)</Label>
+              <Input
+                id="cust-tg"
+                value={telegramUsername}
+                onChange={(e) => setTelegramUsername(e.target.value)}
+                placeholder="@artprint_client"
+              />
+            </div>
+            <div className="space-y-1.5">
               <Label htmlFor="cust-note">Izoh</Label>
               <Textarea
                 id="cust-note"
@@ -478,6 +497,11 @@ export default function CustomersPage() {
                   <span className="inline-flex items-center gap-1 font-mono">
                     <Phone className="h-3 w-3" />
                     {selectedCustomer.phone}
+                  </span>
+                )}
+                {selectedCustomer?.telegramUsername && (
+                  <span className="inline-flex items-center gap-1">
+                    {formatTelegramUsername(selectedCustomer.telegramUsername)}
                   </span>
                 )}
                 {selectedCustomer?.note && (

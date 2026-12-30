@@ -899,4 +899,59 @@ describe('ARTPRINT Firestore Security Rules', () => {
       })
     );
   });
+
+  it('validates optional telegramUsername on customers and keeps customer create restricted to boss and super_admin', async () => {
+    const nowIso = '2026-12-30T10:00:00.000Z';
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+
+    // Boss can create customer with valid normalized telegramUsername
+    await assertSucceeds(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_tg_ok'), {
+        businessId: BIZ_ID,
+        name: 'Art Print Client',
+        phone: '+998 90 555 44 33',
+        telegramUsername: 'artprint_client',
+        note: '',
+        totalDebt: 0,
+        totalPaid: 0,
+        debtBalance: 0,
+        debtEntryCount: 0,
+        createdByUid: BOSS_UID,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+    );
+
+    // Invalid telegramUsername (too short / bad chars) MUST fail
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_tg_bad'), {
+        businessId: BIZ_ID,
+        name: 'Bad TG Client',
+        phone: '+998 90 555 44 22',
+        telegramUsername: '@ab',
+        createdByUid: BOSS_UID,
+        createdAt: nowIso,
+      })
+    );
+
+    // Boss can update telegramUsername on existing customer
+    await assertSucceeds(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_tg_ok'), {
+        telegramUsername: 'artprint_vip',
+        updatedAt: nowIso,
+      })
+    );
+
+    // Employee (even with canAddTransactions=true) CANNOT create customers
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'customers', 'cust_emp_blocked'), {
+        businessId: BIZ_ID,
+        name: 'Blocked Client',
+        phone: '+998 90 111 22 33',
+        createdByUid: EMP_UID,
+        createdAt: nowIso,
+      })
+    );
+  });
 });

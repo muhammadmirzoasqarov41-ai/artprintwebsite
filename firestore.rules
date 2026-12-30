@@ -340,13 +340,14 @@ service cloud.firestore {
     function isValidCustomer(data, businessId) {
       return data.keys().hasAll(['businessId', 'name', 'createdByUid', 'createdAt'])
         && data.keys().hasOnly([
-          'businessId', 'name', 'phone', 'note',
+          'businessId', 'name', 'phone', 'telegramUsername', 'note',
           'totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount',
           'createdByUid', 'createdAt', 'updatedAt'
         ])
         && data.businessId == businessId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 64 && data.telegramUsername.matches('^$|^[a-zA-Z][a-zA-Z0-9_]{4,31}$')))
         && (!('note' in data) || (data.note is string && data.note.size() <= 500))
         && (!('totalDebt' in data) || isSafeNonNegInt(data.totalDebt))
         && (!('totalPaid' in data) || isSafeNonNegInt(data.totalPaid))
@@ -810,7 +811,7 @@ service cloud.firestore {
           && incoming().createdByUid == existing().createdByUid
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'phone', 'note',
+            'name', 'phone', 'telegramUsername', 'note',
             'totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount', 'updatedAt'
           ]);
         allow delete: if isSignedIn()

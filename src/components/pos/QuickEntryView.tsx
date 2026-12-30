@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from 'react';
-import { Banknote, CreditCard, Eye, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
+import { Banknote, CreditCard, Eye, Pencil, Printer, Trash2 } from 'lucide-react';
 import { CatLoader } from '@/components/pos/CatLoader';
 import { AppShell } from '@/components/pos/AppShell';
+import { CustomerPicker } from '@/components/pos/CustomerPicker';
+import { QuickAddCustomerModal } from '@/components/pos/QuickAddCustomerModal';
 import { ReceiptPrintModal } from '@/components/pos/ReceiptPrintModal';
 import { TransactionCancelDialog } from '@/components/pos/TransactionCancelDialog';
 import { TransactionDetailModal } from '@/components/pos/TransactionDetailModal';
@@ -14,6 +16,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
   formatPaymentMethodLabel,
+  type Customer,
   type EntryPaymentMethod,
   type PosTransaction,
 } from '@/types';
@@ -32,6 +35,7 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
     addCustomer,
     canAddIncome,
     canAddExpense,
+    canViewCustomers,
     canManageCustomers,
     canEditTransaction,
     canCancelTransaction,
@@ -45,15 +49,22 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
   const [amountRaw, setAmountRaw] = React.useState('');
   const [paymentMethod, setPaymentMethod] = React.useState<EntryPaymentMethod | ''>('');
   const [customerId, setCustomerId] = React.useState('');
+  const [recentlyCreatedCustomer, setRecentlyCreatedCustomer] = React.useState<Customer | null>(null);
+  const [customerError, setCustomerError] = React.useState<string | null>(null);
   const [description, setDescription] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const idempotencyKeyRef = React.useRef<string>(generateIdempotencyKey('tx'));
 
-  // Quick customer add
-  const [showNewCustomer, setShowNewCustomer] = React.useState(false);
-  const [newCustomerName, setNewCustomerName] = React.useState('');
-  const [newCustomerPhone, setNewCustomerPhone] = React.useState('');
+  // Quick customer add modal
+  const [quickAddOpen, setQuickAddOpen] = React.useState(false);
+
+  // Merge newly created customer immediately so UI/selection never waits on snapshot lag
+  const availableCustomers = React.useMemo(() => {
+    if (!recentlyCreatedCustomer) return customers;
+    if (customers.some((c) => c.id === recentlyCreatedCustomer.id)) return customers;
+    return [recentlyCreatedCustomer, ...customers];
+  }, [customers, recentlyCreatedCustomer]);
 
   // Modals
   const [receiptTx, setReceiptTx] = React.useState<PosTransaction | null>(null);
@@ -84,8 +95,17 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
       return;
     }
 
-    const selectedCustomer = customers.find((c) => c.id === customerId);
+    const selectedCustomer = isIncome
+      ? availableCustomers.find((c) => c.id === customerId)
+      : undefined;
 
+    if (isIncome && !selectedCustomer) {
+      setCustomerError('Iltimos, mijozni tanlang');
+      setFormError('Iltimos, mijozni tanlang');
+      return;
+    }
+
+    setCustomerError(null);
     setFormError(null);
     setSubmitting(true);
     try {
@@ -108,6 +128,7 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
         setPaymentMethod('');
         setDescription('');
         setCustomerId('');
+        setCustomerError(null);
         if (isIncome && printAfter) setReceiptTx(created);
       }
     } finally {
@@ -115,17 +136,12 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
     }
   };
 
-  const handleQuickAddCustomer = async () => {
-    if (!newCustomerName.trim()) return;
-    const created = await addCustomer({
-      name: newCustomerName,
-      phone: newCustomerPhone,
-    });
-    if (created) {
-      setCustomerId(created.id);
-      setNewCustomerName('');
-      setNewCustomerPhone('');
-      setShowNewCustomer(false);
+  const handleCustomerCreated = (created: Customer) => {
+    setRecentlyCreatedCustomer(created);
+    setCustomerId(created.id);
+    setCustomerError(null);
+    if (formError === 'Iltimos, mijozni tanlang') {
+      setFormError(null);
     }
   };
 
@@ -257,60 +273,30 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
                 </div>
               </div>
 
-              {/* Customer (Income only, optional) */}
+              {/* Customer (Income only, MANDATORY) */}
               {isIncome && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="qe-customer">Mijoz (ixtiyoriy)</Label>
-                    {canManageCustomers && (
-                      <button
-                        type="button"
-                        onClick={() => setShowNewCustomer((v) => !v)}
-                        className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Yangi mijoz
-                      </button>
-                    )}
+                canViewCustomers ? (
+                  <CustomerPicker
+                    id="qe-customer"
+                    customers={availableCustomers}
+                    selectedCustomerId={customerId}
+                    onSelect={(nextId) => {
+                      setCustomerId(nextId);
+                      setCustomerError(null);
+                      if (formError === 'Iltimos, mijozni tanlang') {
+                        setFormError(null);
+                      }
+                    }}
+                    canAddCustomer={canManageCustomers}
+                    onAddClick={() => setQuickAddOpen(true)}
+                    required
+                    error={customerError}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
+                    Yangi kirim uchun mijoz tanlash majburiy. Mijozlar bazasidan tanlash va yangi mijoz qo&apos;shish huquqi faqat Boss va Super Admin rollariga berilgan.
                   </div>
-                  {showNewCustomer ? (
-                    <div className="p-3 rounded-lg bg-muted/50 border border-border space-y-2">
-                      <Input
-                        placeholder="Ism yoki kompaniya nomi"
-                        value={newCustomerName}
-                        onChange={(e) => setNewCustomerName(e.target.value)}
-                      />
-                      <Input
-                        placeholder="Telefon raqami (+998 ...)"
-                        value={newCustomerPhone}
-                        onChange={(e) => setNewCustomerPhone(e.target.value)}
-                      />
-                      <div className="flex justify-end gap-2">
-                        <Button size="sm" variant="outline" type="button" onClick={() => setShowNewCustomer(false)}>
-                          Bekor qilish
-                        </Button>
-                        <Button size="sm" type="button" onClick={handleQuickAddCustomer}>
-                          Qo&apos;shish
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <select
-                      id="qe-customer"
-                      value={customerId}
-                      onChange={(e) => setCustomerId(e.target.value)}
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <option value="">Umumiy mijoz (tanlanmagan)</option>
-                      {customers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                          {c.phone ? ` — ${c.phone}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+                )
               )}
 
               {/* Optional Description */}
@@ -523,6 +509,15 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
         onOpenChange={(o) => !o && setCancelTx(null)}
         transaction={cancelTx}
       />
+      {isIncome && canManageCustomers && (
+        <QuickAddCustomerModal
+          open={quickAddOpen}
+          onOpenChange={setQuickAddOpen}
+          existingCustomers={availableCustomers}
+          onCreateCustomer={addCustomer}
+          onCreated={handleCustomerCreated}
+        />
+      )}
     </AppShell>
   );
 }

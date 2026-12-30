@@ -32,6 +32,7 @@ import {
   generateIdempotencyKey,
   isValidEntryPaymentMethod,
 } from '@/lib/accounting';
+import { validateCustomerInput } from '@/lib/customerUtils';
 import {
   atomicAddCustomerDebtEntry,
   atomicCancelCustomerDebtEntry,
@@ -204,8 +205,16 @@ interface PosDataContextValue {
   addTransaction: (values: TransactionFormValues, options?: AddTransactionOptions) => Promise<PosTransaction | null>;
   updateTransaction: (txId: string, values: Partial<TransactionFormValues>) => Promise<boolean>;
   cancelTransaction: (txId: string, reason: string) => Promise<boolean>;
-  addCustomer: (data: { name: string; phone?: string; note?: string }) => Promise<Customer | null>;
-  updateCustomer: (id: string, data: { name: string; phone?: string; note?: string }) => Promise<boolean>;
+  addCustomer: (data: {
+    name: string;
+    phone?: string;
+    telegramUsername?: string;
+    note?: string;
+  }) => Promise<Customer | null>;
+  updateCustomer: (
+    id: string,
+    data: { name: string; phone?: string; telegramUsername?: string; note?: string }
+  ) => Promise<boolean>;
   deleteCustomer: (id: string) => Promise<boolean>;
   fetchCustomerHistory: (customerId: string) => Promise<PosTransaction[]>;
   fetchCustomerDebts: (customerId: string) => Promise<CustomerDebtEntry[]>;
@@ -494,6 +503,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
                 businessId: d.businessId || businessId,
                 name: d.name || '',
                 phone: d.phone || '',
+                telegramUsername: typeof d.telegramUsername === 'string' ? d.telegramUsername : '',
                 note: d.note || '',
                 totalDebt: toIntUzs(d.totalDebt),
                 totalPaid: toIntUzs(d.totalPaid),
@@ -806,6 +816,10 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         error(`Bir martalik chiqim limiti: ${maxExpenseLimit.toLocaleString('ru-RU')} so'm.`, 'Ruxsat cheklangan');
         return null;
       }
+      if (values.type === 'income' && (!values.customerId?.trim() || !values.customerName?.trim())) {
+        error('Iltimos, mijozni tanlang', 'Majburiy maydon');
+        return null;
+      }
       if (
         values.type === 'transfer' &&
         (!isValidEntryPaymentMethod(values.toPaymentMethod) || values.toPaymentMethod === values.paymentMethod)
@@ -923,19 +937,40 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addCustomer = useCallback(
-    async (data: { name: string; phone?: string; note?: string }): Promise<Customer | null> => {
-      if (!user || !businessId || !perms.canViewCustomers) return null;
-      const cleanName = data.name.trim().slice(0, 140);
-      if (!cleanName) {
-        error('Mijoz ismini kiriting.', 'Xatolik');
+    async (data: {
+      name: string;
+      phone?: string;
+      telegramUsername?: string;
+      note?: string;
+    }): Promise<Customer | null> => {
+      if (!user || !businessId || !perms.canViewCustomers) {
+        error("Sizda mijoz qo'shish huquqi yo'q.", "Ruxsat yo'q");
+        return null;
+      }
+      const validation = validateCustomerInput(data, customers, { requirePhone: false });
+      if (!validation.ok) {
+        error(validation.error, 'Xatolik');
         return null;
       }
       const nowIso = new Date().toISOString();
-      const payload = {
+      const payload: {
+        businessId: string;
+        name: string;
+        phone: string;
+        telegramUsername?: string;
+        note: string;
+        totalDebt: number;
+        totalPaid: number;
+        debtBalance: number;
+        debtEntryCount: number;
+        createdByUid: string;
+        createdAt: string;
+        updatedAt: string;
+      } = {
         businessId,
-        name: cleanName,
-        phone: (data.phone || '').trim().slice(0, 40),
-        note: (data.note || '').trim().slice(0, 500),
+        name: validation.data.name,
+        phone: validation.data.phone,
+        note: validation.data.note,
         totalDebt: 0,
         totalPaid: 0,
         debtBalance: 0,
@@ -944,30 +979,51 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
+      if (validation.data.telegramUsername) {
+        payload.telegramUsername = validation.data.telegramUsername;
+      }
       try {
         const ref = await addDoc(collection(db, 'businesses', businessId, 'customers'), payload);
-        await writeAuditLog('customer_created', 'customer', ref.id, { name: cleanName });
-        success(`${cleanName} mijozlar bazasiga qo'shildi.`, 'Saqlandi');
+        await writeAuditLog('customer_created', 'customer', ref.id, {
+          name: validation.data.name,
+          phone: validation.data.phone || null,
+        });
+        success(`${validation.data.name} mijozlar bazasiga qo'shildi.`, 'Saqlandi');
         return { id: ref.id, ...payload };
       } catch (err: unknown) {
         error(getErrorMessage(err, "Mijozni qo'shib bo'lmadi."), 'Xatolik');
         return null;
       }
     },
-    [user, businessId, perms.canViewCustomers, writeAuditLog, success, error]
+    [user, businessId, perms.canViewCustomers, customers, writeAuditLog, success, error]
   );
 
   const updateCustomer = useCallback(
-    async (id: string, data: { name: string; phone?: string; note?: string }): Promise<boolean> => {
+    async (
+      id: string,
+      data: { name: string; phone?: string; telegramUsername?: string; note?: string }
+    ): Promise<boolean> => {
       if (!user || !businessId || !perms.canViewCustomers) return false;
+      const validation = validateCustomerInput(data, customers, {
+        requirePhone: false,
+        excludeCustomerId: id,
+      });
+      if (!validation.ok) {
+        error(validation.error, 'Xatolik');
+        return false;
+      }
+      const updates: Record<string, string> = {
+        name: validation.data.name,
+        phone: validation.data.phone,
+        note: validation.data.note,
+        updatedAt: new Date().toISOString(),
+      };
+      if (validation.data.telegramUsername || data.telegramUsername !== undefined) {
+        updates.telegramUsername = validation.data.telegramUsername;
+      }
       try {
-        await updateDoc(doc(db, 'businesses', businessId, 'customers', id), {
-          name: data.name.trim().slice(0, 140),
-          phone: (data.phone || '').trim().slice(0, 40),
-          note: (data.note || '').trim().slice(0, 500),
-          updatedAt: new Date().toISOString(),
-        });
-        await writeAuditLog('customer_updated', 'customer', id, { name: data.name.trim() });
+        await updateDoc(doc(db, 'businesses', businessId, 'customers', id), updates);
+        await writeAuditLog('customer_updated', 'customer', id, { name: validation.data.name });
         success("Mijoz ma'lumotlari yangilandi.", 'Yangilandi');
         return true;
       } catch (err: unknown) {
@@ -975,7 +1031,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [user, businessId, perms.canViewCustomers, writeAuditLog, success, error]
+    [user, businessId, perms.canViewCustomers, customers, writeAuditLog, success, error]
   );
 
   const deleteCustomer = useCallback(
