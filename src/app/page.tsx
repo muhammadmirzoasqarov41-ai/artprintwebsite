@@ -106,6 +106,8 @@ export default function DashboardPage() {
     notifications,
     summary,
     dataLoading,
+    hasMoreTransactions,
+    fetchRangeTransactions,
     role,
     isSuperAdmin,
     isEmployee,
@@ -142,16 +144,56 @@ export default function DashboardPage() {
     [preset, customStart, customEnd]
   );
 
+  // When Firestore holds more than the live 200-doc window, fetch the full period (including
+  // previous comparison period) so KPI totals and delta % reflect ALL real transactions.
+  const [rangeTransactions, setRangeTransactions] = React.useState<PosTransaction[] | null>(null);
+  const rangeStartMs = range.prevStart?.getTime() ?? range.start?.getTime() ?? null;
+  const rangeEndMs = range.end?.getTime() ?? null;
+
+  React.useEffect(() => {
+    if (!user || isSuperAdmin || dataLoading || !hasMoreTransactions) {
+      setRangeTransactions(null);
+      return;
+    }
+
+    let cancelled = false;
+    const bufferMs = 24 * 60 * 60 * 1000;
+    const startIso = rangeStartMs !== null ? new Date(rangeStartMs - bufferMs).toISOString() : undefined;
+    const endIso = rangeEndMs !== null ? new Date(rangeEndMs + bufferMs).toISOString() : undefined;
+
+    fetchRangeTransactions(startIso, endIso).then((rows) => {
+      if (!cancelled) {
+        setRangeTransactions(rows);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isSuperAdmin, dataLoading, hasMoreTransactions, rangeStartMs, rangeEndMs, fetchRangeTransactions]);
+
+  const periodSourceTransactions = React.useMemo(() => {
+    if (!hasMoreTransactions || !rangeTransactions) return transactions;
+    const byId = new Map<string, PosTransaction>();
+    for (const tx of rangeTransactions) byId.set(tx.id, tx);
+    for (const tx of transactions) byId.set(tx.id, tx); // live edits/cancels/adds always win
+    return Array.from(byId.values()).sort((a, b) => {
+      const dt = new Date(b.date).getTime() - new Date(a.date).getTime();
+      if (dt !== 0) return dt;
+      return b.id.localeCompare(a.id);
+    });
+  }, [hasMoreTransactions, rangeTransactions, transactions]);
+
   const periodComparison = React.useMemo(
     () =>
       computePeriodComparison(
-        transactions,
+        periodSourceTransactions,
         range.start,
         range.end,
         range.prevStart,
         range.prevEnd
       ),
-    [transactions, range.start, range.end, range.prevStart, range.prevEnd]
+    [periodSourceTransactions, range.start, range.end, range.prevStart, range.prevEnd]
   );
 
   const filteredTransactions = React.useMemo(() => {
@@ -159,7 +201,7 @@ export default function DashboardPage() {
     const endMs = range.end ? range.end.getTime() : null;
     const q = searchQuery.trim().toLowerCase();
 
-    return transactions.filter((tx) => {
+    return periodSourceTransactions.filter((tx) => {
       const ms = new Date(tx.date).getTime();
       if (startMs !== null && ms < startMs) return false;
       if (endMs !== null && ms > endMs) return false;
@@ -169,7 +211,7 @@ export default function DashboardPage() {
       }
       return true;
     });
-  }, [transactions, range.start, range.end, searchQuery]);
+  }, [periodSourceTransactions, range.start, range.end, searchQuery]);
 
   // Compact daily overview chart
   const chartData = React.useMemo<OverviewChartPoint[]>(() => {

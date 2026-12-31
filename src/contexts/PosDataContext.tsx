@@ -33,8 +33,11 @@ import {
 } from '@/lib/firestoreErrors';
 import { assertSafeIntUzs, toIntUzs } from '@/lib/currencyUtils';
 import {
+  applyLedgerDelta,
   computeAccountingSummary,
   computeSummaryFromLedger,
+  computeTransactionDelta,
+  createEmptyLedgerCounters,
   generateIdempotencyKey,
   isValidEntryPaymentMethod,
 } from '@/lib/accounting';
@@ -55,6 +58,7 @@ import {
   reconcileCustomerDebt,
   reconcileOrRebuildLedger,
   scanAllTransactions,
+  streamTransactionsInBatches,
 } from '@/lib/ledgerService';
 import {
   getRolePermissions,
@@ -78,6 +82,7 @@ import {
   type DailySummary,
   type EmployeeReport,
   type LedgerAggregate,
+  type LedgerCounters,
   type PaymentMethod,
   type PosTransaction,
   type ReconciliationResult,
@@ -318,7 +323,10 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
 
   const [ledgerAggregate, setLedgerAggregate] = useState<LedgerAggregate | null>(null);
   const [ledgerInitialized, setLedgerInitialized] = useState(false);
+  const [ledgerCheckDone, setLedgerCheckDone] = useState(false);
   const [ledgerReconciling, setLedgerReconciling] = useState(false);
+  const [fullScannedCounters, setFullScannedCounters] = useState<LedgerCounters | null>(null);
+  const fullScanKeyRef = useRef<string | null>(null);
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [members, setMembers] = useState<BusinessMember[]>([]);
@@ -450,10 +458,13 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           if (snap.exists()) {
             setLedgerAggregate(mapLedgerDoc(snap.data(), businessId));
             setLedgerInitialized(true);
+            setFullScannedCounters(null);
+            fullScanKeyRef.current = null;
           } else {
             setLedgerAggregate(null);
             setLedgerInitialized(false);
           }
+          setLedgerCheckDone(true);
         },
         (err) => {
           logFirestoreDiagnostic({
@@ -466,6 +477,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
           });
           setLedgerAggregate(null);
           setLedgerInitialized(false);
+          setLedgerCheckDone(true);
         }
       )
     );
@@ -711,17 +723,72 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
 
   const maxExpenseLimit = perms.isBoss ? toIntUzs(memberRecord?.maxExpenseAmount ?? 0) : 0;
 
-  // O(1) exact balance from /meta/ledger when initialized; falls back to loaded transactions on legacy workspaces
+  // Legacy safety: when /meta/ledger is missing and more than REALTIME_TX_LIMIT docs exist,
+  // compute exact integer counters across ALL real Firestore transactions (never truncate at 200).
+  useEffect(() => {
+    if (!authReady || authLoading || !user || !businessId || dataLoading) return;
+    if (!ledgerCheckDone || ledgerInitialized || !hasMoreTransactions) return;
+
+    const latestId = liveTransactions[0]?.id ?? '';
+    const latestUpdated = liveTransactions[0]?.updatedAt ?? liveTransactions[0]?.cancelledAt ?? '';
+    const scanKey = `${businessId}:${liveTransactions.length}:${latestId}:${latestUpdated}`;
+    if (fullScanKeyRef.current === scanKey) return;
+    fullScanKeyRef.current = scanKey;
+
+    let cancelled = false;
+    let counters = createEmptyLedgerCounters();
+    streamTransactionsInBatches(
+      businessId,
+      (batch) => {
+        for (const tx of batch) {
+          counters = applyLedgerDelta(counters, computeTransactionDelta(tx));
+        }
+      },
+      { maxBatches: 2000, failIfTruncated: false }
+    )
+      .then(() => {
+        if (!cancelled) {
+          setFullScannedCounters(counters);
+        }
+      })
+      .catch((err) => {
+        console.error('Full ledger fallback scan error:', err);
+        if (!cancelled) {
+          fullScanKeyRef.current = null;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    authLoading,
+    user,
+    businessId,
+    dataLoading,
+    ledgerCheckDone,
+    ledgerInitialized,
+    hasMoreTransactions,
+    liveTransactions,
+  ]);
+
+  // O(1) exact balance from /meta/ledger when initialized; full cursor scan on legacy >200 tx workspaces
   const summary = useMemo(() => {
     const openingCash = business?.openingCashBalance ?? 0;
     const openingBank = business?.openingBankBalance ?? 0;
     if (ledgerInitialized && ledgerAggregate) {
       return computeSummaryFromLedger(ledgerAggregate, openingCash, openingBank);
     }
+    if (hasMoreTransactions && fullScannedCounters) {
+      return computeSummaryFromLedger(fullScannedCounters, openingCash, openingBank);
+    }
     return computeAccountingSummary(transactions, openingCash, openingBank);
   }, [
     ledgerInitialized,
     ledgerAggregate,
+    hasMoreTransactions,
+    fullScannedCounters,
     transactions,
     business?.openingCashBalance,
     business?.openingBankBalance,
