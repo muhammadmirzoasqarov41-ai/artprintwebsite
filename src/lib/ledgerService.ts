@@ -1151,6 +1151,7 @@ export async function atomicAddCustomerDebtEntry(params: {
       totalPaid: nextPaid,
       debtBalance: nextBalance,
       debtEntryCount: nextCount,
+      lastDebtEntryId: entryRef.id,
       updatedAt: nowIso,
     });
     txn.set(idemRef, {
@@ -1281,6 +1282,7 @@ export async function atomicCancelCustomerDebtEntry(params: {
       totalDebt: nextDebt,
       totalPaid: nextPaid,
       debtBalance: nextBalance,
+      lastDebtEntryId: entryId,
       updatedAt: nowIso,
     });
 

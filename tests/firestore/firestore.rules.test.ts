@@ -1517,4 +1517,524 @@ describe('ARTPRINT Firestore Security Rules', () => {
       throw new Error('Atomic rollback failed: orphan transaction or idempotencyKey persisted');
     }
   });
+
+  it('allows transfer for super_admin and boss, blocks employee and same-account transfer', async () => {
+    const nowIso = '2026-12-30T13:00:00.000Z';
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_tr_owner'), {
+        txNumber: 'AP-261230-TROWN1',
+        businessId: BIZ_ID,
+        type: 'transfer',
+        status: 'confirmed',
+        amount: 200_000,
+        date: nowIso,
+        category: "Ichki o'tkazma",
+        paymentMethod: 'cash',
+        toPaymentMethod: 'card',
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: nowIso,
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_tr_boss'), {
+        txNumber: 'AP-261230-TRBOS1',
+        businessId: BIZ_ID,
+        type: 'transfer',
+        status: 'confirmed',
+        amount: 100_000,
+        date: nowIso,
+        category: "Ichki o'tkazma",
+        paymentMethod: 'card',
+        toPaymentMethod: 'cash',
+        createdByUid: BOSS_UID,
+        createdByName: 'Boss',
+        createdAt: nowIso,
+      })
+    );
+    // Same account transfer MUST fail
+    await assertFails(
+      setDoc(doc(ownerDb, 'businesses', BIZ_ID, 'transactions', 'tx_tr_same'), {
+        txNumber: 'AP-261230-TRSAM1',
+        businessId: BIZ_ID,
+        type: 'transfer',
+        status: 'confirmed',
+        amount: 50_000,
+        date: nowIso,
+        category: "Ichki o'tkazma",
+        paymentMethod: 'cash',
+        toPaymentMethod: 'cash',
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: nowIso,
+      })
+    );
+    // Employee CANNOT transfer
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'transactions', 'tx_tr_emp'), {
+        txNumber: 'AP-261230-TREMP1',
+        businessId: BIZ_ID,
+        type: 'transfer',
+        status: 'confirmed',
+        amount: 50_000,
+        date: nowIso,
+        category: "Ichki o'tkazma",
+        paymentMethod: 'cash',
+        toPaymentMethod: 'card',
+        createdByUid: EMP_UID,
+        createdByName: 'Employee 1',
+        createdAt: nowIso,
+      })
+    );
+  });
+
+  it('prevents arbitrary customer debt tampering and enforces linked atomic debt add, pay, and cancel', async () => {
+    const nowIso = '2026-12-30T13:30:00.000Z';
+    const dayKey = '2026-12-30';
+    const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+
+    // Seed an existing confirmed debt entry for replay check
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_old_1'), {
+        businessId: BIZ_ID,
+        customerId: 'cust_1',
+        type: 'debt',
+        status: 'confirmed',
+        amount: 300_000,
+        date: nowIso,
+        createdByUid: OWNER_UID,
+        createdByName: 'Owner',
+        createdAt: nowIso,
+      });
+    });
+
+    // 1. Creating a customer with fabricated non-zero initial debt MUST fail
+    await assertFails(
+      setDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_fake_debt'), {
+        businessId: BIZ_ID,
+        name: 'Fake Debt Client',
+        phone: '+998 90 123 45 67',
+        totalDebt: 500_000,
+        totalPaid: 0,
+        debtBalance: 500_000,
+        debtEntryCount: 1,
+        createdByUid: BOSS_UID,
+        createdAt: nowIso,
+      })
+    );
+
+    // 2. Boss arbitrary debt aggregate update WITHOUT linked debtEntry MUST fail
+    await assertFails(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1'), {
+        totalDebt: 0,
+        totalPaid: 0,
+        debtBalance: 0,
+        debtEntryCount: 0,
+        updatedAt: nowIso,
+      })
+    );
+    // Replaying an already-existing debtEntry MUST fail
+    await assertFails(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1'), {
+        totalDebt: 600_000,
+        totalPaid: 100_000,
+        debtBalance: 500_000,
+        debtEntryCount: 3,
+        lastDebtEntryId: 'entry_old_1',
+        updatedAt: nowIso,
+      })
+    );
+
+    // 3. Boss atomic debt entry with WRONG arithmetic delta MUST fail
+    await assertFails(
+      runTransaction(bossDb, async (txn) => {
+        const custRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1');
+        const entryRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_bad_math');
+        txn.set(entryRef, {
+          businessId: BIZ_ID,
+          customerId: 'cust_1',
+          type: 'debt',
+          status: 'confirmed',
+          amount: 100_000,
+          date: nowIso,
+          createdByUid: BOSS_UID,
+          createdByName: 'Boss',
+          createdAt: nowIso,
+        });
+        txn.update(custRef, {
+          totalDebt: 300_000, // wrong: should be 400_000
+          totalPaid: 100_000,
+          debtBalance: 200_000, // wrong: should be 300_000
+          debtEntryCount: 3,
+          lastDebtEntryId: 'entry_bad_math',
+          updatedAt: nowIso,
+        });
+      })
+    );
+
+    // 4. Boss atomic DEBT ADD (matching delta) SUCCEEDS
+    await assertSucceeds(
+      runTransaction(bossDb, async (txn) => {
+        const custRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1');
+        const entryRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_debt_ok');
+        const idemRef = doc(bossDb, 'businesses', BIZ_ID, 'idempotencyKeys', 'idem_debt_ok');
+        const auditRef = doc(bossDb, 'businesses', BIZ_ID, 'auditLogs', 'aud_debt_ok');
+        await txn.get(custRef);
+        await txn.get(idemRef);
+        txn.set(entryRef, {
+          businessId: BIZ_ID,
+          customerId: 'cust_1',
+          type: 'debt',
+          status: 'confirmed',
+          amount: 100_000,
+          date: nowIso,
+          description: 'Yangi qarz',
+          createdByUid: BOSS_UID,
+          createdByName: 'Boss',
+          createdAt: nowIso,
+          idempotencyKey: 'idem_debt_ok',
+        });
+        txn.update(custRef, {
+          totalDebt: 400_000,
+          totalPaid: 100_000,
+          debtBalance: 300_000,
+          debtEntryCount: 3,
+          lastDebtEntryId: 'entry_debt_ok',
+          updatedAt: nowIso,
+        });
+        txn.set(idemRef, {
+          key: 'idem_debt_ok',
+          businessId: BIZ_ID,
+          transactionId: 'entry_debt_ok',
+          actorUid: BOSS_UID,
+          operationType: 'customer_debt',
+          createdAt: nowIso,
+        });
+        txn.set(auditRef, {
+          businessId: BIZ_ID,
+          actorUid: BOSS_UID,
+          actorName: 'Boss',
+          actorRole: 'boss',
+          action: 'customer_debt_added',
+          targetType: 'customer',
+          targetId: 'cust_1',
+          metadata: { entryId: 'entry_debt_ok', amount: 100_000 },
+          createdAt: nowIso,
+        });
+      })
+    );
+
+    // 5. Boss atomic DEBT PAYMENT (with linked income tx + ledger + dailySummary + idempotency + auditLog) SUCCEEDS
+    await assertSucceeds(
+      runTransaction(bossDb, async (txn) => {
+        const custRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1');
+        const entryRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_pay_ok');
+        const txRef = doc(bossDb, 'businesses', BIZ_ID, 'transactions', 'tx_debt_pay_ok');
+        const ledgerRef = doc(bossDb, 'businesses', BIZ_ID, 'meta', 'ledger');
+        const dailyRef = doc(bossDb, 'businesses', BIZ_ID, 'dailySummaries', dayKey);
+        const idemRef = doc(bossDb, 'businesses', BIZ_ID, 'idempotencyKeys', 'idem_pay_ok');
+        const auditRef = doc(bossDb, 'businesses', BIZ_ID, 'auditLogs', 'aud_pay_ok');
+
+        const [custSnap, ledgerSnap, dailySnap] = await Promise.all([
+          txn.get(custRef),
+          txn.get(ledgerRef),
+          txn.get(dailyRef),
+        ]);
+        await txn.get(idemRef);
+        const ld = ledgerSnap.data() || {};
+        const dd = dailySnap.exists() ? dailySnap.data() : {};
+        const cd = custSnap.data() || {};
+
+        txn.set(txRef, {
+          txNumber: 'AP-261230-DPAY01',
+          businessId: BIZ_ID,
+          type: 'income',
+          status: 'confirmed',
+          amount: 150_000,
+          date: nowIso,
+          category: "Qarz to'lovi",
+          paymentMethod: 'cash',
+          customerId: 'cust_1',
+          customerName: 'Mega Stroy',
+          description: "Qarz to'lovi — Mega Stroy",
+          createdByUid: BOSS_UID,
+          createdByName: 'Boss',
+          createdAt: nowIso,
+        });
+        txn.set(ledgerRef, {
+          schemaVersion: 1,
+          businessId: BIZ_ID,
+          totalIncome: (ld.totalIncome || 0) + 150_000,
+          totalExpense: ld.totalExpense || 0,
+          cashIncome: (ld.cashIncome || 0) + 150_000,
+          cashExpense: ld.cashExpense || 0,
+          cashTransferIn: ld.cashTransferIn || 0,
+          cashTransferOut: ld.cashTransferOut || 0,
+          bankIncome: ld.bankIncome || 0,
+          bankExpense: ld.bankExpense || 0,
+          bankTransferIn: ld.bankTransferIn || 0,
+          bankTransferOut: ld.bankTransferOut || 0,
+          confirmedCount: (ld.confirmedCount || 0) + 1,
+          cancelledCount: ld.cancelledCount || 0,
+          totalCount: (ld.totalCount || 0) + 1,
+          updatedAt: nowIso,
+          lastTxId: 'tx_debt_pay_ok',
+        });
+        txn.set(dailyRef, {
+          businessId: BIZ_ID,
+          dateKey: dayKey,
+          totalIncome: (dd.totalIncome || 0) + 150_000,
+          totalExpense: dd.totalExpense || 0,
+          cashIncome: (dd.cashIncome || 0) + 150_000,
+          cashExpense: dd.cashExpense || 0,
+          bankIncome: dd.bankIncome || 0,
+          bankExpense: dd.bankExpense || 0,
+          cashTransferIn: dd.cashTransferIn || 0,
+          cashTransferOut: dd.cashTransferOut || 0,
+          bankTransferIn: dd.bankTransferIn || 0,
+          bankTransferOut: dd.bankTransferOut || 0,
+          confirmedCount: (dd.confirmedCount || 0) + 1,
+          cancelledCount: dd.cancelledCount || 0,
+          updatedAt: nowIso,
+        });
+        txn.set(entryRef, {
+          businessId: BIZ_ID,
+          customerId: 'cust_1',
+          type: 'payment',
+          status: 'confirmed',
+          amount: 150_000,
+          paymentMethod: 'cash',
+          linkedTransactionId: 'tx_debt_pay_ok',
+          linkedTxNumber: 'AP-261230-DPAY01',
+          date: nowIso,
+          description: "Qarz to'lovi",
+          createdByUid: BOSS_UID,
+          createdByName: 'Boss',
+          createdAt: nowIso,
+          idempotencyKey: 'idem_pay_ok',
+        });
+        txn.update(custRef, {
+          totalDebt: cd.totalDebt,
+          totalPaid: cd.totalPaid + 150_000,
+          debtBalance: cd.debtBalance - 150_000,
+          debtEntryCount: cd.debtEntryCount + 1,
+          lastDebtEntryId: 'entry_pay_ok',
+          updatedAt: nowIso,
+        });
+        txn.set(idemRef, {
+          key: 'idem_pay_ok',
+          businessId: BIZ_ID,
+          transactionId: 'entry_pay_ok',
+          actorUid: BOSS_UID,
+          operationType: 'customer_debt',
+          createdAt: nowIso,
+        });
+        txn.set(auditRef, {
+          businessId: BIZ_ID,
+          actorUid: BOSS_UID,
+          actorName: 'Boss',
+          actorRole: 'boss',
+          action: 'customer_payment_recorded',
+          targetType: 'customer',
+          targetId: 'cust_1',
+          metadata: { entryId: 'entry_pay_ok', amount: 150_000 },
+          createdAt: nowIso,
+        });
+      })
+    );
+
+    // 6. Employee CANNOT create debt entry
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_emp_bad'), {
+        businessId: BIZ_ID,
+        customerId: 'cust_1',
+        type: 'debt',
+        status: 'confirmed',
+        amount: 10_000,
+        date: nowIso,
+        createdByUid: EMP_UID,
+        createdByName: 'Employee 1',
+        createdAt: nowIso,
+      })
+    );
+
+    // 7. Boss CANNOT cancel debt entry; Super Admin CAN atomically cancel debt entry
+    await assertFails(
+      runTransaction(bossDb, async (txn) => {
+        const custRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1');
+        const entryRef = doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_debt_ok');
+        txn.update(entryRef, {
+          status: 'cancelled',
+          cancelledReason: 'Boss try cancel',
+          cancelledAt: nowIso,
+          cancelledByUid: BOSS_UID,
+          cancelledByName: 'Boss',
+        });
+        txn.update(custRef, {
+          totalDebt: 300_000,
+          totalPaid: 250_000,
+          debtBalance: 50_000,
+          lastDebtEntryId: 'entry_debt_ok',
+          updatedAt: nowIso,
+        });
+      })
+    );
+    await assertSucceeds(
+      runTransaction(ownerDb, async (txn) => {
+        const custRef = doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_1');
+        const entryRef = doc(ownerDb, 'businesses', BIZ_ID, 'customers', 'cust_1', 'debtEntries', 'entry_debt_ok');
+        const auditRef = doc(ownerDb, 'businesses', BIZ_ID, 'auditLogs', 'aud_debt_cancel');
+        await txn.get(custRef);
+        await txn.get(entryRef);
+        txn.update(entryRef, {
+          status: 'cancelled',
+          cancelledReason: 'Super Admin bekor qildi',
+          cancelledAt: nowIso,
+          cancelledByUid: OWNER_UID,
+          cancelledByName: 'Owner',
+        });
+        txn.update(custRef, {
+          totalDebt: 300_000,
+          totalPaid: 250_000,
+          debtBalance: 50_000,
+          lastDebtEntryId: 'entry_debt_ok',
+          updatedAt: nowIso,
+        });
+        txn.set(auditRef, {
+          businessId: BIZ_ID,
+          actorUid: OWNER_UID,
+          actorName: 'Owner',
+          actorRole: 'super_admin',
+          action: 'customer_debt_cancelled',
+          targetType: 'customer',
+          targetId: 'cust_1',
+          metadata: { entryId: 'entry_debt_ok', reason: 'Super Admin bekor qildi' },
+          createdAt: nowIso,
+        });
+      })
+    );
+
+    // 8. Boss profile-only update still succeeds
+    await assertSucceeds(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'customers', 'cust_1'), {
+        note: 'VIP mijoz',
+        updatedAt: nowIso,
+      })
+    );
+  });
+
+  it('hardens first-time system/config bootstrap against hijacked businessId', async () => {
+    await testEnv.clearFirestore();
+    const nowIso = '2026-12-30T14:00:00.000Z';
+    const firstUserDb = testEnv.authenticatedContext('first_owner_uid').firestore();
+
+    // Mismatched businessId != request.auth.uid MUST fail
+    await assertFails(
+      setDoc(doc(firstUserDb, 'system', 'config'), {
+        businessId: 'someone_else_biz',
+        primaryAdminUid: 'first_owner_uid',
+        initializedAt: nowIso,
+      })
+    );
+    // Matching businessId == request.auth.uid and valid ISO date SUCCEEDS
+    await assertSucceeds(
+      setDoc(doc(firstUserDb, 'system', 'config'), {
+        businessId: 'first_owner_uid',
+        primaryAdminUid: 'first_owner_uid',
+        initializedAt: nowIso,
+      })
+    );
+    // Overwriting existing system/config MUST fail
+    await assertFails(
+      setDoc(doc(firstUserDb, 'system', 'config'), {
+        businessId: 'first_owner_uid',
+        primaryAdminUid: 'first_owner_uid',
+        initializedAt: nowIso,
+      })
+    );
+  });
+
+  it('enforces isolation for employeeReports, notifications, and blocks member/user role escalation', async () => {
+    const nowIso = '2026-12-30T14:30:00.000Z';
+    const empDb = testEnv.authenticatedContext(EMP_UID).firestore();
+    const emp2Db = testEnv.authenticatedContext(EMP2_UID).firestore();
+    const bossDb = testEnv.authenticatedContext(BOSS_UID).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', EMP_UID), {
+        businessId: BIZ_ID,
+        username: 'emp1',
+        displayName: 'Employee 1',
+        role: 'employee',
+        active: true,
+        mustChangePassword: false,
+        currency: 'UZS',
+      });
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'employeeReports', 'rep_emp1'), {
+        businessId: BIZ_ID,
+        employeeUid: EMP_UID,
+        employeeName: 'Employee 1',
+        date: '2026-12-30',
+        completedWork: 'Banner chop etildi',
+        status: 'yangi',
+        createdAt: nowIso,
+      });
+      await setDoc(doc(db, 'businesses', BIZ_ID, 'notifications', 'notif_emp2'), {
+        businessId: BIZ_ID,
+        title: 'Private Notice',
+        message: 'Only for emp2',
+        target: EMP2_UID,
+        senderUid: BOSS_UID,
+        senderName: 'Boss',
+        senderRole: 'boss',
+        createdAt: nowIso,
+      });
+    });
+
+    // Employee 1 can read own report, CANNOT read Employee 2's notification, CANNOT approve own report or send announcement
+    await assertSucceeds(getDoc(doc(empDb, 'businesses', BIZ_ID, 'employeeReports', 'rep_emp1')));
+    await assertFails(getDoc(doc(emp2Db, 'businesses', BIZ_ID, 'employeeReports', 'rep_emp1')));
+    await assertFails(getDoc(doc(empDb, 'businesses', BIZ_ID, 'notifications', 'notif_emp2')));
+    await assertSucceeds(getDoc(doc(emp2Db, 'businesses', BIZ_ID, 'notifications', 'notif_emp2')));
+    await assertFails(
+      updateDoc(doc(empDb, 'businesses', BIZ_ID, 'employeeReports', 'rep_emp1'), {
+        status: 'tasdiqlandi',
+        reviewedByUid: EMP_UID,
+        reviewedAt: nowIso,
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'employeeReports', 'rep_emp1'), {
+        status: 'tasdiqlandi',
+        reviewedByUid: BOSS_UID,
+        reviewedByName: 'Boss',
+        reviewedAt: nowIso,
+        updatedAt: nowIso,
+      })
+    );
+    await assertFails(
+      setDoc(doc(empDb, 'businesses', BIZ_ID, 'notifications', 'notif_emp_spam'), {
+        businessId: BIZ_ID,
+        title: 'Spam',
+        message: 'Unauthorized',
+        target: 'all',
+        senderUid: EMP_UID,
+        createdAt: nowIso,
+      })
+    );
+
+    // Self-escalation on users/{uid} and members/{uid} MUST fail
+    await assertFails(updateDoc(doc(empDb, 'users', EMP_UID), { role: 'super_admin' }));
+    await assertFails(updateDoc(doc(empDb, 'businesses', BIZ_ID, 'members', EMP_UID), { role: 'boss' }));
+    await assertFails(updateDoc(doc(empDb, 'businesses', BIZ_ID, 'members', EMP2_UID), { canAddTransactions: true }));
+    await assertFails(updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'members', BOSS_UID), { maxExpenseAmount: 0 }));
+    await assertFails(updateDoc(doc(bossDb, 'businesses', BIZ_ID, 'members', EMP_UID), { role: 'boss' }));
+  });
 });

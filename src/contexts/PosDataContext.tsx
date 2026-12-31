@@ -1295,6 +1295,10 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
   const reconcileCustomer = useCallback(
     async (customerId: string, repair: boolean) => {
       if (!user || !businessId || !perms.canViewCustomers) return null;
+      if (repair && !perms.isSuperAdmin) {
+        error("Mijoz qarzini qayta hisoblab tuzatish faqat Super Admin uchun ruxsat etilgan.", 'Ruxsat berilmadi');
+        return null;
+      }
       try {
         const res = await reconcileCustomerDebt({
           businessId,
@@ -1313,11 +1317,18 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
         }
         return res;
       } catch (err: unknown) {
-        error(getErrorMessage(err, "Mijoz qarzini solishtirib bo'lmadi."), 'Xatolik');
+        error(
+          getErrorMessage(err, "Mijoz qarzini solishtirib bo'lmadi.", {
+            operation: repair ? 'customer_debt_reconcile_repair' : 'customer_debt_reconcile',
+            role,
+            path: `businesses/${businessId}/customers/${customerId}`,
+          }),
+          'Xatolik'
+        );
         return null;
       }
     },
-    [user, businessId, perms.canViewCustomers, actorName, role, success, error]
+    [user, businessId, perms.canViewCustomers, perms.isSuperAdmin, actorName, role, success, error]
   );
 
   const updateBusinessSettings = useCallback(

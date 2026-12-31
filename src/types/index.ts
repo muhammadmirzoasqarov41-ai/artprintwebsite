@@ -162,6 +162,7 @@ export interface Customer {
   totalPaid?: number;
   debtBalance?: number;
   debtEntryCount?: number;
+  lastDebtEntryId?: string;
   updatedAt?: string;
 }
 

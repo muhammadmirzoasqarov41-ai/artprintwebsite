@@ -342,7 +342,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'businessId', 'name', 'phone', 'telegramUsername', 'note',
           'totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount',
-          'createdByUid', 'createdAt', 'updatedAt'
+          'lastDebtEntryId', 'createdByUid', 'createdAt', 'updatedAt'
         ])
         && data.businessId == businessId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
@@ -353,6 +353,7 @@ service cloud.firestore {
         && (!('totalPaid' in data) || isSafeNonNegInt(data.totalPaid))
         && (!('debtBalance' in data) || isSafeInt(data.debtBalance))
         && (!('debtEntryCount' in data) || isSafeNonNegInt(data.debtEntryCount))
+        && (!('lastDebtEntryId' in data) || isValidId(data.lastDebtEntryId))
         && isValidId(data.createdByUid)
         && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
@@ -463,7 +464,9 @@ service cloud.firestore {
         && incoming().keys().hasAll(['businessId', 'primaryAdminUid', 'initializedAt'])
         && incoming().keys().hasOnly(['businessId', 'primaryAdminUid', 'initializedAt'])
         && isValidId(incoming().businessId)
-        && incoming().primaryAdminUid == request.auth.uid;
+        && incoming().businessId == request.auth.uid
+        && incoming().primaryAdminUid == request.auth.uid
+        && isValidIsoDateString(incoming().initializedAt);
       allow update, delete: if false;
     }
 
@@ -793,6 +796,97 @@ service cloud.firestore {
           );
       }
 
+      function isLinkedDebtEntryCreate(businessId, customerId, data, prev) {
+        let entryId = data.lastDebtEntryId;
+        let entryPath = /databases/$(database)/documents/businesses/$(businessId)/customers/$(customerId)/debtEntries/$(entryId);
+        let e = getAfter(entryPath).data;
+        let prevDebt = 'totalDebt' in prev ? prev.totalDebt : 0;
+        let prevPaid = 'totalPaid' in prev ? prev.totalPaid : 0;
+        let prevBal = 'debtBalance' in prev ? prev.debtBalance : 0;
+        let prevCnt = 'debtEntryCount' in prev ? prev.debtEntryCount : 0;
+
+        return 'lastDebtEntryId' in data
+          && isValidId(entryId)
+          && !exists(entryPath)
+          && existsAfter(entryPath)
+          && e.businessId == businessId
+          && e.customerId == customerId
+          && e.status == 'confirmed'
+          && data.debtEntryCount == prevCnt + 1
+          && (
+            (e.type == 'debt'
+              && data.totalDebt == prevDebt + e.amount
+              && data.totalPaid == prevPaid
+              && data.debtBalance == prevBal + e.amount)
+            || (e.type == 'payment'
+              && data.totalDebt == prevDebt
+              && data.totalPaid == prevPaid + e.amount
+              && data.debtBalance == prevBal - e.amount)
+            || (e.type == 'adjustment'
+              && 'adjustmentDirection' in e
+              && e.adjustmentDirection == 'decrease'
+              && data.totalDebt == prevDebt
+              && data.totalPaid == prevPaid
+              && data.debtBalance == prevBal - e.amount)
+            || (e.type == 'adjustment'
+              && (!('adjustmentDirection' in e) || e.adjustmentDirection == 'increase')
+              && data.totalDebt == prevDebt
+              && data.totalPaid == prevPaid
+              && data.debtBalance == prevBal + e.amount)
+          );
+      }
+
+      function isLinkedDebtEntryCancel(businessId, customerId, data) {
+        let entryId = data.lastDebtEntryId;
+        let entryPath = /databases/$(database)/documents/businesses/$(businessId)/customers/$(customerId)/debtEntries/$(entryId);
+        return 'lastDebtEntryId' in data
+          && isValidId(entryId)
+          && exists(entryPath)
+          && get(entryPath).data.status == 'confirmed'
+          && existsAfter(entryPath)
+          && getAfter(entryPath).data.status == 'cancelled';
+      }
+
+      function canUpdateCustomer(businessId, customerId) {
+        let data = incoming();
+        let prev = existing();
+        let changed = data.diff(prev).affectedKeys();
+        let memPath = memberPath(businessId, request.auth.uid);
+        let memExists = exists(memPath);
+        let mem = memExists ? get(memPath).data : {};
+        let isOwnerUser = isBusinessOwner(businessId);
+        let role = memExists && 'active' in mem && mem.active == true && 'role' in mem ? mem.role : '';
+        let isAdmin = isOwnerUser || role in ['super_admin', 'admin'];
+        let isManager = isAdmin || role in ['boss', 'cashier'];
+
+        return isSignedIn()
+          && isValidId(businessId)
+          && isValidId(customerId)
+          && isManager
+          && isValidCustomer(data, businessId)
+          && data.businessId == prev.businessId
+          && data.createdByUid == prev.createdByUid
+          && data.createdAt == prev.createdAt
+          && (
+            // Profile-only edit (cannot mutate debt aggregates)
+            changed.hasOnly(['name', 'phone', 'telegramUsername', 'note', 'updatedAt'])
+            // Atomic debt entry create (MUST create a new confirmed debtEntry with matching arithmetic delta)
+            || ('lastDebtEntryId' in data
+              && isValidId(data.lastDebtEntryId)
+              && changed.hasOnly(['totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount', 'lastDebtEntryId', 'updatedAt'])
+              && isLinkedDebtEntryCreate(businessId, customerId, data, prev))
+            // Super Admin atomic debt entry cancel (MUST transition existing confirmed debtEntry -> cancelled)
+            || (isAdmin
+              && 'lastDebtEntryId' in data
+              && isValidId(data.lastDebtEntryId)
+              && changed.hasOnly(['totalDebt', 'totalPaid', 'debtBalance', 'lastDebtEntryId', 'updatedAt'])
+              && isLinkedDebtEntryCancel(businessId, customerId, data))
+            // Super Admin reconciliation repair (explicitly restricted from Boss)
+            || (isAdmin
+              && changed.hasOnly(['totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount', 'updatedAt']))
+          );
+      }
+
       // Business Customers Directory + Atomic Debt Ledger (Boss & Super Admin only)
       match /customers/{customerId} {
         allow get, list: if isSignedIn() && isBossOrSuperAdmin(businessId);
@@ -800,20 +894,14 @@ service cloud.firestore {
           && isValidId(businessId)
           && isValidId(customerId)
           && isValidCustomer(incoming(), businessId)
+          && (!('totalDebt' in incoming()) || incoming().totalDebt == 0)
+          && (!('totalPaid' in incoming()) || incoming().totalPaid == 0)
+          && (!('debtBalance' in incoming()) || incoming().debtBalance == 0)
+          && (!('debtEntryCount' in incoming()) || incoming().debtEntryCount == 0)
+          && !('lastDebtEntryId' in incoming())
           && incoming().createdByUid == request.auth.uid
           && isBossOrSuperAdmin(businessId);
-        allow update: if isSignedIn()
-          && isValidId(businessId)
-          && isValidId(customerId)
-          && isBossOrSuperAdmin(businessId)
-          && isValidCustomer(incoming(), businessId)
-          && incoming().businessId == existing().businessId
-          && incoming().createdByUid == existing().createdByUid
-          && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'phone', 'telegramUsername', 'note',
-            'totalDebt', 'totalPaid', 'debtBalance', 'debtEntryCount', 'updatedAt'
-          ]);
+        allow update: if canUpdateCustomer(businessId, customerId);
         allow delete: if isSignedIn()
           && isValidId(businessId)
           && isValidId(customerId)
