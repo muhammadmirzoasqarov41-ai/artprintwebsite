@@ -106,6 +106,7 @@ export default function DashboardPage() {
     notifications,
     summary,
     dataLoading,
+    summaryLoading,
     hasMoreTransactions,
     fetchRangeTransactions,
     role,
@@ -147,12 +148,15 @@ export default function DashboardPage() {
   // When Firestore holds more than the live 200-doc window, fetch the full period (including
   // previous comparison period) so KPI totals and delta % reflect ALL real transactions.
   const [rangeTransactions, setRangeTransactions] = React.useState<PosTransaction[] | null>(null);
+  const [loadedRangeKey, setLoadedRangeKey] = React.useState<string | null>(null);
   const rangeStartMs = range.prevStart?.getTime() ?? range.start?.getTime() ?? null;
   const rangeEndMs = range.end?.getTime() ?? null;
+  const rangeKey = `${preset}:${rangeStartMs ?? 'all'}:${rangeEndMs ?? 'all'}`;
 
   React.useEffect(() => {
     if (!user || isSuperAdmin || dataLoading || !hasMoreTransactions) {
       setRangeTransactions(null);
+      setLoadedRangeKey(null);
       return;
     }
 
@@ -161,18 +165,33 @@ export default function DashboardPage() {
     const startIso = rangeStartMs !== null ? new Date(rangeStartMs - bufferMs).toISOString() : undefined;
     const endIso = rangeEndMs !== null ? new Date(rangeEndMs + bufferMs).toISOString() : undefined;
 
-    fetchRangeTransactions(startIso, endIso).then((rows) => {
-      if (!cancelled) {
-        setRangeTransactions(rows);
-      }
-    });
+    fetchRangeTransactions(startIso, endIso)
+      .then((rows) => {
+        if (!cancelled) {
+          setRangeTransactions(rows);
+          setLoadedRangeKey(rangeKey);
+        }
+      })
+      .catch((err) => {
+        console.error('Range transactions fetch error:', err);
+        if (!cancelled) {
+          setLoadedRangeKey(rangeKey);
+        }
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [user, isSuperAdmin, dataLoading, hasMoreTransactions, rangeStartMs, rangeEndMs, fetchRangeTransactions]);
+  }, [user, isSuperAdmin, dataLoading, hasMoreTransactions, rangeStartMs, rangeEndMs, rangeKey, fetchRangeTransactions]);
+
+  const needsFullRange = !isSuperAdmin && hasMoreTransactions;
+  const rangeLoading = needsFullRange && loadedRangeKey !== rangeKey;
+  const balanceLoading = dataLoading || summaryLoading;
+  const periodCardsLoading = dataLoading || rangeLoading || summaryLoading;
+  const periodContentLoading = dataLoading || rangeLoading;
 
   const periodSourceTransactions = React.useMemo(() => {
+    if (periodContentLoading) return [];
     if (!hasMoreTransactions || !rangeTransactions) return transactions;
     const byId = new Map<string, PosTransaction>();
     for (const tx of rangeTransactions) byId.set(tx.id, tx);
@@ -182,7 +201,7 @@ export default function DashboardPage() {
       if (dt !== 0) return dt;
       return b.id.localeCompare(a.id);
     });
-  }, [hasMoreTransactions, rangeTransactions, transactions]);
+  }, [periodContentLoading, hasMoreTransactions, rangeTransactions, transactions]);
 
   const periodComparison = React.useMemo(
     () =>
@@ -979,10 +998,19 @@ export default function DashboardPage() {
               </div>
             </div>
             <div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600">
-                {formatUzs(periodComparison.currentIncome)}
-              </div>
-              <div className="mt-1">{renderDelta(periodComparison.incomeDeltaPct)}</div>
+              {periodCardsLoading ? (
+                <>
+                  <div className="h-8 w-40 rounded-md bg-muted animate-pulse" />
+                  <div className="h-3.5 w-44 mt-2 rounded bg-muted/70 animate-pulse" />
+                </>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600">
+                    {formatUzs(periodComparison.currentIncome)}
+                  </div>
+                  <div className="mt-1">{renderDelta(periodComparison.incomeDeltaPct)}</div>
+                </>
+              )}
             </div>
           </div>
 
@@ -997,10 +1025,19 @@ export default function DashboardPage() {
               </div>
             </div>
             <div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-red-600">
-                {formatUzs(periodComparison.currentExpense)}
-              </div>
-              <div className="mt-1">{renderDelta(periodComparison.expenseDeltaPct, true)}</div>
+              {periodCardsLoading ? (
+                <>
+                  <div className="h-8 w-40 rounded-md bg-muted animate-pulse" />
+                  <div className="h-3.5 w-44 mt-2 rounded bg-muted/70 animate-pulse" />
+                </>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-red-600">
+                    {formatUzs(periodComparison.currentExpense)}
+                  </div>
+                  <div className="mt-1">{renderDelta(periodComparison.expenseDeltaPct, true)}</div>
+                </>
+              )}
             </div>
           </div>
 
@@ -1015,14 +1052,23 @@ export default function DashboardPage() {
               </div>
             </div>
             <div>
-              <div
-                className={`text-2xl font-bold font-mono tabular-nums ${
-                  periodComparison.currentProfit < 0 ? 'text-red-600' : 'text-foreground'
-                }`}
-              >
-                {formatUzs(periodComparison.currentProfit)}
-              </div>
-              <div className="mt-1">{renderDelta(periodComparison.profitDeltaPct)}</div>
+              {periodCardsLoading ? (
+                <>
+                  <div className="h-8 w-40 rounded-md bg-muted animate-pulse" />
+                  <div className="h-3.5 w-44 mt-2 rounded bg-muted/70 animate-pulse" />
+                </>
+              ) : (
+                <>
+                  <div
+                    className={`text-2xl font-bold font-mono tabular-nums ${
+                      periodComparison.currentProfit < 0 ? 'text-red-600' : 'text-foreground'
+                    }`}
+                  >
+                    {formatUzs(periodComparison.currentProfit)}
+                  </div>
+                  <div className="mt-1">{renderDelta(periodComparison.profitDeltaPct)}</div>
+                </>
+              )}
             </div>
           </div>
 
@@ -1037,30 +1083,39 @@ export default function DashboardPage() {
               </div>
             </div>
             <div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-foreground">
-                {formatUzs(summary.totalBalance)}
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                  <Banknote className="h-3 w-3 text-emerald-600" />
-                  Naqd: {formatUzs(summary.cashBalance)}
-                </span>
-                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                  <Building2 className="h-3 w-3 text-primary" />
-                  Karta/Bank: {formatUzs(summary.bankBalance)}
-                </span>
-                {summary.missingPaymentMethodCount > 0 && (
-                  <span className="text-amber-600 dark:text-amber-400 font-medium">
-                    ({summary.missingPaymentMethodCount} ta eski yozuvda to&apos;lov turi ko&apos;rsatilmagan)
-                  </span>
-                )}
-              </div>
+              {balanceLoading ? (
+                <>
+                  <div className="h-8 w-40 rounded-md bg-muted animate-pulse" />
+                  <div className="h-3.5 w-48 mt-2.5 rounded bg-muted/70 animate-pulse" />
+                </>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-foreground">
+                    {formatUzs(summary.totalBalance)}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                      <Banknote className="h-3 w-3 text-emerald-600" />
+                      Naqd: {formatUzs(summary.cashBalance)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                      <Building2 className="h-3 w-3 text-primary" />
+                      Karta/Bank: {formatUzs(summary.bankBalance)}
+                    </span>
+                    {summary.missingPaymentMethodCount > 0 && (
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">
+                        ({summary.missingPaymentMethodCount} ta eski yozuvda to&apos;lov turi ko&apos;rsatilmagan)
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
 
         {/* Compact Financial Overview Chart */}
-        {chartData.length > 0 && (
+        {!periodContentLoading && chartData.length > 0 && (
           <section className="bg-card border border-border rounded-xl shadow-sm p-5">
             <div className="flex items-center justify-between mb-3">
               <div>
@@ -1088,7 +1143,7 @@ export default function DashboardPage() {
             <div>
               <h2 className="text-base font-bold text-foreground">So&apos;nggi tranzaksiyalar</h2>
               <p className="text-xs text-muted-foreground">
-                {filteredTransactions.length} ta yozuv topildi
+                {periodContentLoading ? 'Yuklanmoqda...' : `${filteredTransactions.length} ta yozuv topildi`}
               </p>
             </div>
             <Link
@@ -1099,7 +1154,7 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {dataLoading ? (
+          {periodContentLoading ? (
             <div className="py-12 flex items-center justify-center">
               <CatLoader size="md" label="Yuklanmoqda..." />
             </div>

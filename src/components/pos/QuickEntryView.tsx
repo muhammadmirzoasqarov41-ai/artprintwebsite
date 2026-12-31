@@ -41,6 +41,7 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
     canCancelTransaction,
     maxExpenseLimit,
     summary,
+    summaryLoading,
   } = usePosData();
 
   const isIncome = mode === 'income';
@@ -370,7 +371,11 @@ export function QuickEntryView({ mode }: { mode: 'income' | 'expense' }) {
               </p>
             </div>
             <div className={`text-sm font-mono font-bold tabular-nums ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
-              {formatUzs(isIncome ? summary.totalIncome : summary.totalExpense)}
+              {summaryLoading ? (
+                <span className="inline-block h-4 w-28 rounded bg-muted animate-pulse align-middle" />
+              ) : (
+                formatUzs(isIncome ? summary.totalIncome : summary.totalExpense)
+              )}
             </div>
           </div>
 

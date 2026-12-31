@@ -181,6 +181,7 @@ interface PosDataContextValue {
   hasMoreTransactions: boolean;
   loadingMoreTransactions: boolean;
   dataLoading: boolean;
+  summaryLoading: boolean;
   role: UserRole;
   isSuperAdmin: boolean;
   isBoss: boolean;
@@ -326,6 +327,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
   const [ledgerCheckDone, setLedgerCheckDone] = useState(false);
   const [ledgerReconciling, setLedgerReconciling] = useState(false);
   const [fullScannedCounters, setFullScannedCounters] = useState<LedgerCounters | null>(null);
+  const [fullScanFailed, setFullScanFailed] = useState(false);
   const fullScanKeyRef = useRef<string | null>(null);
 
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -395,6 +397,10 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       cursorRef.current = null;
       setLedgerAggregate(null);
       setLedgerInitialized(false);
+      setLedgerCheckDone(false);
+      setFullScannedCounters(null);
+      setFullScanFailed(false);
+      fullScanKeyRef.current = null;
       setCustomers([]);
       setMembers([]);
       setReports([]);
@@ -406,6 +412,10 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     }
 
     setDataLoading(true);
+    setLedgerCheckDone(false);
+    setFullScannedCounters(null);
+    setFullScanFailed(false);
+    fullScanKeyRef.current = null;
     setOlderTransactions([]);
     cursorRef.current = null;
     setHasMoreTransactions(false);
@@ -459,6 +469,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
             setLedgerAggregate(mapLedgerDoc(snap.data(), businessId));
             setLedgerInitialized(true);
             setFullScannedCounters(null);
+            setFullScanFailed(false);
             fullScanKeyRef.current = null;
           } else {
             setLedgerAggregate(null);
@@ -749,11 +760,13 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       .then(() => {
         if (!cancelled) {
           setFullScannedCounters(counters);
+          setFullScanFailed(false);
         }
       })
       .catch((err) => {
         console.error('Full ledger fallback scan error:', err);
         if (!cancelled) {
+          setFullScanFailed(true);
           fullScanKeyRef.current = null;
         }
       });
@@ -793,6 +806,11 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
     business?.openingCashBalance,
     business?.openingBankBalance,
   ]);
+
+  const summaryLoading =
+    dataLoading ||
+    !ledgerCheckDone ||
+    (!ledgerInitialized && hasMoreTransactions && !fullScannedCounters && !fullScanFailed);
 
   const loadMoreTransactions = useCallback(async (): Promise<number> => {
     if (!user || !businessId || loadingMoreTransactions || !hasMoreTransactions) return 0;
@@ -1881,6 +1899,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       hasMoreTransactions,
       loadingMoreTransactions,
       dataLoading,
+      summaryLoading,
       role,
       isSuperAdmin: perms.isSuperAdmin,
       isBoss: perms.isBoss,
@@ -1944,6 +1963,7 @@ export function PosDataProvider({ children }: { children: React.ReactNode }) {
       hasMoreTransactions,
       loadingMoreTransactions,
       dataLoading,
+      summaryLoading,
       role,
       perms,
       maxExpenseLimit,
